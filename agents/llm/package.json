@@ -9,10 +9,12 @@
   },
   "dependencies": {
     "@dinoz/agent-sdk": "*",
-    "@dinoz/protocol": "*"
+    "@dinoz/protocol": "*",
+    "ws": "^8.18.0"
   },
   "devDependencies": {
     "@types/node": "^22.9.0",
+    "@types/ws": "^8.5.13",
     "tsx": "^4.19.2",
     "typescript": "^5.6.3"
   }
