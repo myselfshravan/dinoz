@@ -1,0 +1,47 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  isAction,
+  ACTION_TYPES,
+  type Action,
+  type Snapshot,
+  type ClientMessage,
+  type ServerMessage,
+} from './index.ts';
+
+test('isAction accepts valid actions and rejects junk', () => {
+  assert.equal(isAction({ action: 'JumpShort' }), true);
+  assert.equal(isAction({ action: 'JumpLong' }), true);
+  assert.equal(isAction({ action: 'Idle' }), true);
+  assert.equal(isAction({ action: 'fly' }), false);
+  assert.equal(isAction({ action: 3 }), false);
+  assert.equal(isAction(null), false);
+  assert.equal(isAction(undefined), false);
+});
+
+test('ACTION_TYPES covers exactly the locked action set', () => {
+  assert.deepEqual([...ACTION_TYPES].sort(), ['Idle', 'JumpLong', 'JumpShort']);
+});
+
+test('a Snapshot can be constructed as a frozen, plain projection', () => {
+  const snap: Snapshot = Object.freeze({
+    tick: 7,
+    player: { y: 1 },
+    obstacles: [{ id: 1, x: 4, type: 'cactus' as const }],
+    score: 3,
+    gameOver: false,
+  });
+  assert.equal(snap.tick, 7);
+  assert.equal(snap.player.y, 1);
+  assert.equal(snap.obstacles[0]?.type, 'cactus');
+});
+
+test('message envelopes carry the right discriminant', () => {
+  const c: ClientMessage = { type: 'action', action: { action: 'JumpShort' } };
+  const s: ServerMessage = { type: 'snapshot', snapshot: { tick: 0, player: { y: 0 }, obstacles: [], score: 0, gameOver: false } };
+  assert.equal(c.type, 'action');
+  assert.equal(s.type, 'snapshot');
+  const a: Action = { action: 'Idle' };
+  assert.equal(a.action, 'Idle');
+});

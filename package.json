@@ -1,0 +1,27 @@
+{
+  "name": "dinoz",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Deterministic, server-authoritative, AI-first endless runner. The architecture is the product; the Dino game is the first environment.",
+  "type": "module",
+  "workspaces": [
+    "protocol",
+    "server",
+    "client",
+    "agents/sdk",
+    "agents/heuristic",
+    "agents/llm",
+    "agents/rl"
+  ],
+  "scripts": {
+    "test": "npm test --workspaces --if-present",
+    "build": "npm run build --workspaces --if-present",
+    "dev:server": "npm -w server run dev",
+    "dev:client": "npm -w client run dev",
+    "agent:heuristic": "npm -w @dinoz/agent-heuristic start",
+    "agent:llm": "npm -w @dinoz/agent-llm start"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
