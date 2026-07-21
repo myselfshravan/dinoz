@@ -1,5 +1,12 @@
 import type { Action, ServerMessage, Snapshot } from '@dinoz/protocol';
 
+export interface ConnectOptions {
+  /** Join a specific shared session (so a human can spectate the LLM agent). */
+  readonly sessionId?: string;
+  /** Observe only — never drive the seat. Used while watching the LLM play. */
+  readonly spectator?: boolean;
+}
+
 export interface GameSocketHandlers {
   /** A new authoritative snapshot arrived (with the wall-clock time it did). */
   onSnapshot: (snapshot: Snapshot, receivedAtMs: number) => void;
@@ -7,13 +14,15 @@ export interface GameSocketHandlers {
   onStatus: (status: string) => void;
   /** The server told us its tick rate — used for smooth interpolation. */
   onWelcome?: (tickRateHz: number) => void;
+  /** Another actor (e.g. the LLM agent) acted; `meta` is its opaque trace. */
+  onPeerAction?: (action: Action, meta: unknown) => void;
 }
 
 /**
  * Thin transport. Serializes actions, deserializes snapshots, forwards them.
- * It contains no game logic. `connect()` can be called again to start a fresh
- * game — the server hands each new connection its own session, so reconnecting
- * is the restart mechanism.
+ * It contains no game logic and no LLM knowledge — `peerAction.meta` is opaque
+ * and passed straight to the handler. `connect()` can be called again to change
+ * seat/spectator role or to restart.
  */
 export class GameSocketClient {
   private socket: WebSocket | undefined;
@@ -21,8 +30,8 @@ export class GameSocketClient {
 
   constructor(private readonly handlers: GameSocketHandlers) {}
 
-  connect(sessionId?: string): void {
-    // Close any prior socket (restart = fresh session).
+  connect(options: ConnectOptions = {}): void {
+    // Close any prior socket before reconnecting with a new role.
     this.socket?.close();
 
     const url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
@@ -31,7 +40,12 @@ export class GameSocketClient {
 
     socket.addEventListener('open', () => {
       this.handlers.onStatus('Connected');
-      this.sendRaw({ type: 'hello', role: 'human', ...(sessionId === undefined ? {} : { sessionId }) });
+      this.sendRaw({
+        type: 'hello',
+        role: 'human',
+        ...(options.sessionId === undefined ? {} : { sessionId: options.sessionId }),
+        ...(options.spectator ? { spectator: true } : {}),
+      });
     });
     socket.addEventListener('message', (event) => this.handleMessage(event.data));
     socket.addEventListener('close', () => this.handlers.onStatus('Disconnected'));
@@ -66,6 +80,9 @@ export class GameSocketClient {
       case 'gameover':
         this.handlers.onSnapshot(message.snapshot, performance.now());
         if (message.type === 'gameover') this.handlers.onStatus('Game over — press R to restart');
+        break;
+      case 'peerAction':
+        this.handlers.onPeerAction?.(message.action, message.meta);
         break;
       case 'error':
         this.handlers.onStatus(message.message);

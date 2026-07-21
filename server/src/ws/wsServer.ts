@@ -37,7 +37,7 @@ export function createWebSocketServer(manager: SessionManager): DinozWebSocketSe
         session = manager.getOrCreate(parsed.message.sessionId);
         connection = { send: (data) => socket.readyState === WebSocket.OPEN && socket.send(data) };
         detach = () => session?.detach(connection!);
-        session.attach(connection);
+        session.attach(connection, { spectator });
         return;
       }
       if (connection === undefined) {

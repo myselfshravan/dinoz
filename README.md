@@ -1,153 +1,208 @@
 # Dinoz Game Architecture
 
-This repository is a monorepo for the deterministic, server-authoritative Dinoz endless runner. It includes a shared protocol, server implementation, client runner, and agent packages.
+Dinoz is a deterministic, server-authoritative endless runner built as a TypeScript monorepo. The architecture is designed for a shared protocol across browser clients, agents, and the server so that humans, heuristics, RL, and LLMs can all participate in the same game session.
 
 ## Architecture
 
 ```mermaid
 flowchart TD
-  subgraph Workspace
-    Protocol["@dinoz/protocol"]
-    Server["@dinoz/server"]
-    Client["client"]
-    Agents["agents/*"]
+  subgraph Browser
+    ClientMain["client/src/main.ts"]
+    GameSocketClient["client/src/net/GameSocketClient.ts"]
+    Renderer["client/src/render/Renderer.ts"]
+    Inspector["client/src/ui/Inspector.ts"]
+    InputHandler["client/src/input/InputHandler.ts"]
+    GameState["client/src/state/GameState.ts"]
   end
 
-  subgraph ProtocolPkg
-    Actions["Action, ActionType"]
-    Snapshot["Snapshot, ObstacleSnapshot, ObstacleType"]
-    Envelope["HelloMessage, ActionMessage, WelcomeMessage, SnapshotMessage, GameOverMessage, ErrorMessage"]
+  subgraph Server
+    HTTP["server/src/index.ts"]
+    WsServer["server/src/ws/wsServer.ts"]
+    WsProtocol["server/src/ws/protocol.ts"]
+    SessionManager["server/src/session/SessionManager.ts"]
+    GameSession["server/src/session/GameSession.ts"]
+    GameEngine["server/src/core/GameEngine.ts"]
+    ObstacleSpawner["server/src/core/ObstacleSpawner.ts"]
+    Physics["server/src/core/Physics.ts"]
+    Collision["server/src/core/Collision.ts"]
+    Rng["server/src/core/rng.ts"]
+    Config["server/src/core/Config.ts"]
   end
 
-  subgraph ServerPkg
-    HTTP["HTTP Server"]
-    WS["WebSocketServer"]
-    SessionManager["SessionManager"]
-    GameSession["GameSession"]
-    GameEngine["GameEngine"]
-    ObstacleSpawner["ObstacleSpawner"]
-    Physics["Physics"]
-    Collision["Collision"]
-    RNG["Rng"]
-    Config["DEFAULT_CONFIG"]
-    ParseProtocol["parseClientMessage"]
+  subgraph Protocol
+    Actions["protocol/src/actions.ts"]
+    Snapshot["protocol/src/snapshot.ts"]
+    Envelope["protocol/src/envelope.ts"]
   end
 
-  Client -->|WebSocket /ws| HTTP
-  HTTP -->|upgrade| WS
-  WS -->|hello/action| ParseProtocol
-  ParseProtocol -->|valid| SessionManager
+  subgraph Agent
+    LlmAgent["agents/llm/src/LlmAgent.ts"]
+    GroqPolicy["agents/llm/src/GroqPolicy.ts"]
+  end
+
+  ClientMain --> InputHandler
+  ClientMain --> GameSocketClient
+  ClientMain --> Renderer
+  ClientMain --> Inspector
+  GameSocketClient -->|ws /ws| HTTP
+  HTTP -->|upgrade| WsServer
+  WsServer --> WsProtocol
+  WsProtocol --> SessionManager
   SessionManager --> GameSession
-  GameSession -->|attach/detach| WS
-  GameSession -->|onInput, step| GameEngine
+  GameSession --> GameEngine
   GameEngine --> ObstacleSpawner
   GameEngine --> Physics
   GameEngine --> Collision
-  GameEngine --> RNG
+  GameEngine --> Rng
   GameEngine --> Config
-  GameEngine -->|snapshot| Protocol
-  Client -->|uses| Protocol
-  Agents -->|uses| Protocol
-
-  subgraph Messages
-    CHello["client: hello"]
-    CAction["client: action"]
-    SWelcome["server: welcome"]
-    SSnapshot["server: snapshot"]
-    SGameOver["server: gameover"]
-    SError["server: error"]
-  end
-
-  WS --> CHello
-  WS --> CAction
-  WS --> SWelcome
-  WS --> SSnapshot
-  WS --> SGameOver
-  WS --> SError
+  GameSession -->|broadcast| GameSocketClient
+  GameSocketClient -->|welcome, snapshot, gameover, peerAction| ClientMain
+  ClientMain -->|human input| GameSocketClient
+  LlmAgent -->|ws /ws| HTTP
+  LlmAgent -->|snapshot| GameSession
+  LlmAgent -->|action+meta| GameSession
+  GameSession -->|peerAction relay| GameSocketClient
+  Protocol -->|types| Browser
+  Protocol -->|types| Server
+  Protocol -->|types| Agent
 ```
 
-## Components
+## High-level contract
 
-- `protocol`
-  - Pure types and wire envelopes.
-  - Shared API surface for browser client, server, and agents.
-  - No runtime dependencies outside TypeScript.
+### Shared protocol
+The shared protocol package defines the only public JSON contract between clients/agents and the server:
 
-- `server`
-  - `src/index.ts`
-    - Starts an HTTP server and upgrades `/ws` requests to a WebSocket.
-  - `src/ws/wsServer.ts`
-    - Accepts WebSocket connections.
-    - Requires a `hello` handshake before accepting `action` messages.
-    - Forwards validated actions into session state.
-  - `src/ws/protocol.ts`
-    - Parses and validates inbound WebSocket JSON frames.
-  - `src/session/SessionManager.ts`
-    - Creates and looks up `GameSession` instances by session ID.
-  - `src/session/GameSession.ts`
-    - Manages attached connections.
-    - Drives a fixed-rate tick loop.
-    - Replays the latest action every tick.
-    - Broadcasts snapshots and game-over events.
-  - `src/core/GameEngine.ts`
-    - Deterministic simulation core.
-    - Owns world state and advances the game one tick at a time.
-  - `src/core/ObstacleSpawner.ts`
-    - Generates obstacles using seeded RNG.
-  - `src/core/Physics.ts`
-    - Resolves jump state and obstacle motion.
-  - `src/core/Collision.ts`
-    - Detects collisions between the player and obstacles.
-  - `src/core/rng.ts`
-    - Seeded deterministic random number generator.
-  - `src/core/Config.ts`
-    - Central tuning parameters for game behavior.
- 
-## GameEngine
-- `src/core/GameEngine.ts` is the pure deterministic game loop.
-- `onInput(action)` stages the latest action for the next tick.
-- `tick()` advances exactly one simulation tick:
-  1. apply jump state to the player,
-  2. spawn obstacles deterministically via seeded RNG,
-  3. move obstacles left,
-  4. check collisions,
-  5. score passed obstacles,
-  6. increment the tick counter.
-- `getSnapshot()` returns an immutable projection of world state:
-  - tick, player position, obstacles, score, gameOver.
-- `reset(seed)` reinitializes the engine deterministically for replay/training.
-- The engine is intentionally unaware of WebSockets, timers, rendering, or actor identity.
+- `Action`
+- `Snapshot`
+- `ObstacleSnapshot`
+- `HelloMessage`
+- `ActionMessage`
+- `WelcomeMessage`
+- `SnapshotMessage`
+- `GameOverMessage`
+- `PeerActionMessage`
+- `ErrorMessage`
 
-## WebSocket API
+All wire shapes are defined in `protocol/src/envelope.ts` and validated by `server/src/ws/protocol.ts`.
 
-### Client ➜ Server
+### Server role
+The server is authoritative:
+- It owns the game state and simulation.
+- It accepts only validated messages.
+- It emits immutable snapshots.
+- It never trusts client clocks or client-side physics.
+- It relays observer metadata verbatim but never inspects it.
 
-- `hello`
-  - `type: "hello"`
-  - `role?: "human" | "agent"`
-  - `sessionId?: string`
-- `action`
-  - `type: "action"`
-  - `action: { action: "JumpShort" | "JumpLong" | "Idle" }`
+### Client role
+The browser client:
+- connects via WebSocket to `/ws`
+- sends `hello` on open
+- may send `action` when in human mode
+- receives `welcome`, `snapshot`, `gameover`, and `peerAction`
+- updates rendering from authoritative snapshots
+- displays `peerAction.meta` only for spectating behavior
 
-### Server ➜ Client
+### LLM agent role
+The LLM agent is an independent external participant:
+- connects as `role: "agent"`
+- receives authoritative snapshots and game-over updates
+- decides asynchronously using the latest snapshot
+- sends `action` messages containing an opaque `meta` trace
+- does not block the server loop when thinking
+- is compatible with both shared session gameplay and spectator visualization
 
-- `welcome`
-  - `type: "welcome"`
-  - `sessionId: string`
-  - `tickRateHz: number`
-- `snapshot`
-  - `type: "snapshot"`
-  - `snapshot: Snapshot`
-- `gameover`
-  - `type: "gameover"`
-  - `snapshot: Snapshot`
-- `error`
-  - `type: "error"`
-  - `message: string`
+## Session contract
+
+### `hello`
+Client/agent → server
+- `type: "hello"`
+- `role?: "human" | "agent"`
+- `sessionId?: string`
+- `spectator?: boolean`
+
+Notes:
+- `sessionId` lets multiple participants join the same shared session.
+- `spectator: true` means this connection does not drive the seat.
+- The server accepts one or more spectators and one or more non-spectator drivers, but only non-spectator actions are applied.
+
+### `action`
+Client/agent → server
+- `type: "action"`
+- `action: { action: "JumpShort" | "JumpLong" | "Idle"; clientTimestamp?: number }`
+- `meta?: unknown`
+
+Notes:
+- `meta` is opaque actor-authored context.
+- The server forwards `meta` in `peerAction` messages to peers.
+- `meta` does not affect simulation state.
+
+### `welcome`
+Server → client
+- `type: "welcome"`
+- `sessionId: string`
+- `tickRateHz: number`
+
+### `snapshot`
+Server → client/agent
+- `type: "snapshot"`
+- `snapshot: Snapshot`
+
+### `gameover`
+Server → client/agent
+- `type: "gameover"`
+- `snapshot: Snapshot`
+
+### `peerAction`
+Server → spectators
+- `type: "peerAction"`
+- `action: Action`
+- `meta?: unknown`
+
+Notes:
+- Used to relay the driving actor's action to observers.
+- The server never inspects or modifies `meta`.
+- This supports LLM transparency and replayable spectator UI.
+
+### `error`
+Server → client/agent
+- `type: "error"`
+- `message: string`
+
+## GameEngine contract
+
+`server/src/core/GameEngine.ts` is the pure deterministic core:
+- `onInput(action)` stages the next action.
+- `tick()` advances exactly one tick.
+- `getSnapshot()` returns an immutable view of world state.
+- `reset(seed)` reinitializes the engine deterministically.
+
+Tick order:
+1. resolve jump state
+2. spawn obstacles
+3. move obstacles
+4. detect collisions
+5. count passed obstacles for score
+6. increment tick
+
+This makes identical seed + identical action sequence produce identical snapshot sequences.
+
+## Session roles
+
+- Human driver
+  - sends actions directly from browser input
+  - generally uses `spectator: false`
+- LLM agent
+  - receives snapshots
+  - decides asynchronously
+  - sends actions with opaque trace metadata
+- Spectator
+  - sets `spectator: true`
+  - receives snapshots and `peerAction` relays only
+  - cannot drive the game state
 
 ## Notes
 
-- The server is authoritative: the engine owns all simulation state and only emits immutable snapshots.
-- The protocol intentionally hides engine implementation details from consumers.
-- The shared protocol package enables browser clients, heuristics, and RL/LLM agents to interoperate with the same message contracts.
+- `protocol` is intentionally minimal and shared across all packages.
+- `server` is intentionally transport-agnostic at its core; all networking is isolated in `server/src/ws`.
+- `peerAction.meta` enables explainability without polluting game state.
+- The engine, session, and transport are separated to support deterministic testing, replay, and agent training.

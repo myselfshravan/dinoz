@@ -4,6 +4,15 @@ set -euo pipefail
 project_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$project_root"
 
+# Load .env so GROQ_API_KEY / GROQ_MODEL are available without manual `export`.
+# (This was the reason the LLM agent silently didn't start.)
+if [[ -f .env ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  source .env
+  set +a
+fi
+
 stop_listener() {
   local port="$1"
   local pids
@@ -47,12 +56,13 @@ npm -w @dinoz/client run dev -- --host 127.0.0.1 &
 client_pid=$!
 
 if [[ -n "${GROQ_API_KEY:-}" ]]; then
-  DINOZ_WS_URL=ws://127.0.0.1:3100/ws npm -w @dinoz/agent-llm start &
+  echo "GROQ_API_KEY loaded — starting the LLM agent on its own 'llm' session."
+  echo "In the browser, click 🧠 LLM to watch it play (prompt/response shown live)."
+  DINOZ_WS_URL=ws://127.0.0.1:3100/ws DINOZ_SESSION_ID=llm npm -w @dinoz/agent-llm start &
   agent_pid=$!
 else
   echo "GROQ_API_KEY is not set; starting human client only."
-  echo "To enable the autonomous LLM player: export GROQ_API_KEY=... && ./scripts/start.sh"
-  echo "To watch the heuristic agent play:   DINOZ_WS_URL=ws://127.0.0.1:3100/ws npm -w @dinoz/agent-heuristic start"
+  echo "Put GROQ_API_KEY=... in .env (already auto-loaded) to enable the 🧠 LLM player."
 fi
 
 echo "Dinoz is ready at http://127.0.0.1:5173"

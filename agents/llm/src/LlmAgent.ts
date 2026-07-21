@@ -15,19 +15,25 @@ import { GroqPolicy } from './GroqPolicy.ts';
 export class LlmAgent {
   private readonly socket: WebSocket;
   private readonly policy: GroqPolicy;
+  private readonly sessionId: string | undefined;
   private pendingSnapshot: Snapshot | undefined;
   private deciding = false;
 
   constructor(apiKey: string, url = process.env.DINOZ_WS_URL ?? 'ws://127.0.0.1:3100/ws', sessionId = process.env.DINOZ_SESSION_ID) {
     this.policy = new GroqPolicy(apiKey);
+    this.sessionId = sessionId;
     this.socket = new WebSocket(url);
     this.socket.on('open', () => {
-      console.log(`[dinoz/llm] connected to ${url}`);
-      this.send({ type: 'hello', role: 'agent', ...(sessionId === undefined ? {} : { sessionId }) });
+      console.log(`[dinoz/llm] connected to ${url} (session=${sessionId ?? 'auto'})`);
+      this.join();
     });
     this.socket.on('message', (data) => this.onMessage(data.toString()));
     this.socket.on('error', (error) => console.error(`[dinoz/llm] socket error: ${error.message}`));
     this.socket.on('close', () => console.log('[dinoz/llm] disconnected'));
+  }
+
+  private join(): void {
+    this.send({ type: 'hello', role: 'agent', ...(this.sessionId === undefined ? {} : { sessionId: this.sessionId }) });
   }
 
   private onMessage(data: string): void {

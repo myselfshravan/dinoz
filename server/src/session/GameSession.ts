@@ -9,6 +9,11 @@ export interface SessionConnection {
   send(data: string): void;
 }
 
+export interface AttachOptions {
+  /** A spectator only observes — it never drives the seat nor keeps games alive. */
+  readonly spectator?: boolean;
+}
+
 export interface SubmitOptions {
   /** Opaque, actor-authored context relayed to other peers (never inspected). */
   readonly meta?: unknown;
@@ -19,36 +24,59 @@ export interface SubmitOptions {
 export interface GameSessionOptions {
   readonly seed?: number;
   readonly config?: Config;
+  /** Start ticking immediately (default true). Tests pass false to step() by hand. */
   readonly autoStart?: boolean;
   readonly debug?: boolean;
 }
 
+/**
+ * One single-seat game. Lifecycle is event-driven (no timers beyond the tick
+ * loop): a driver joining an idle/finished game starts a fresh one; on
+ * game-over the loop stops and the game waits for a driver to (re)join — a human
+ * presses R (reconnect), an LLM agent reconnects — which resets it. Spectators
+ * observe without driving or keeping the game alive.
+ */
 export class GameSession {
   readonly id: string;
   readonly engine: GameEngine;
+  private readonly config: Config;
   private readonly connections = new Set<SessionConnection>();
+  private readonly drivers = new Set<SessionConnection>();
   private readonly tickRateHz: number;
+  private readonly baseSeed: number;
+  private gameIndex = 0;
   private latestAction: Action = { action: 'Idle' };
   private timer: ReturnType<typeof setInterval> | undefined;
   private readonly debug: boolean;
 
   constructor(id: string, options: GameSessionOptions = {}) {
     this.id = id;
-    const config = options.config ?? DEFAULT_CONFIG;
-    this.engine = new GameEngine(config, options.seed ?? 1);
-    this.tickRateHz = config.tickRateHz;
+    this.config = options.config ?? DEFAULT_CONFIG;
+    this.baseSeed = options.seed ?? 1;
+    this.engine = new GameEngine(this.config, this.baseSeed);
+    this.tickRateHz = this.config.tickRateHz;
     this.debug = options.debug ?? process.env.DINOZ_DEBUG === '1';
     if (options.autoStart ?? true) this.start();
   }
 
-  attach(connection: SessionConnection): void {
+  attach(connection: SessionConnection, options: AttachOptions = {}): void {
     this.connections.add(connection);
+    if (options.spectator !== true) this.drivers.add(connection);
+
     this.send(connection, { type: 'welcome', sessionId: this.id, tickRateHz: this.tickRateHz });
-    this.send(connection, { type: 'snapshot', snapshot: this.engine.getSnapshot() });
+
+    // A driver joining a finished/idle game starts a fresh one so they always
+    // arrive to a live game (this is also how "R to restart" reconnect works).
+    if (options.spectator !== true && (this.engine.isGameOver || this.timer === undefined)) {
+      this.restart();
+    } else {
+      this.send(connection, { type: 'snapshot', snapshot: this.engine.getSnapshot() });
+    }
   }
 
   detach(connection: SessionConnection): void {
     this.connections.delete(connection);
+    this.drivers.delete(connection);
   }
 
   onAction(action: Action, options: SubmitOptions = {}): void {
@@ -82,6 +110,16 @@ export class GameSession {
     this.broadcast(snapshot.gameOver ? { type: 'gameover', snapshot } : { type: 'snapshot', snapshot });
     if (snapshot.gameOver) this.stop();
     return snapshot;
+  }
+
+  /** Reset to a fresh game and start ticking immediately. */
+  restart(): void {
+    this.gameIndex += 1;
+    this.latestAction = { action: 'Idle' };
+    // Vary the seed each game so runs differ, but stay reproducible from baseSeed.
+    this.engine.reset(this.baseSeed + this.gameIndex);
+    this.broadcast({ type: 'snapshot', snapshot: this.engine.getSnapshot() });
+    this.start();
   }
 
   start(): void {

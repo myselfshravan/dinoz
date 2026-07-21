@@ -12,7 +12,9 @@ export class SessionManager {
       if (existing !== undefined) return existing;
     }
     const id = requestedId && requestedId.length > 0 ? requestedId : `session-${this.nextSessionId++}`;
-    const session = new GameSession(id);
+    // Don't tick until a driver joins — a lone spectator shouldn't run an idle
+    // game to death. `attach()` starts a fresh game for the first driver.
+    const session = new GameSession(id, { autoStart: false });
     this.sessions.set(id, session);
     return session;
   }
