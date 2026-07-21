@@ -27,18 +27,15 @@ A proper demo of Dinoz — human play, the LLM spectator mode, and the model
 inspector showing live prompt/response:
 
 <p align="center">
-  <iframe width="560" height="315"
-    src="https://www.youtube.com/embed/ctT2hxYgH44"
-    title="Dinoz demo"
-    frameborder="0"
-    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-    referrerpolicy="strict-origin-when-cross-origin"
-    allowfullscreen>
-  </iframe>
+  <a href="https://youtu.be/ctT2hxYgH44" target="_blank" rel="noopener">
+    <img src="https://img.youtube.com/vi/ctT2hxYgH44/maxresdefault.jpg"
+         alt="Dinoz demo — click to watch on YouTube"
+         width="560" />
+  </a>
 </p>
 
-> GitHub strips raw `<iframe>` tags from rendered Markdown. If the player above
-> is blank, watch it directly on YouTube: https://youtu.be/ctT2hxYgH44
+> Click the thumbnail above to watch the demo on YouTube:
+> https://youtu.be/ctT2hxYgH44
 
 ---
 
