@@ -23,13 +23,22 @@ TypeScript monorepo (npm workspaces): `protocol/`, `server/`, `client/`,
 
 ## Demo
 
-A short screen recording of the game — human play, the LLM spectator mode, and
-the model inspector showing live prompt/response:
+A proper demo of Dinoz — human play, the LLM spectator mode, and the model
+inspector showing live prompt/response:
 
-https://github.com/myselfshravan/dinoz/raw/main/demo/Screen%20Recording%20Demo.mov
+<p align="center">
+  <iframe width="560" height="315"
+    src="https://www.youtube.com/embed/ctT2hxYgH44"
+    title="Dinoz demo"
+    frameborder="0"
+    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+    referrerpolicy="strict-origin-when-cross-origin"
+    allowfullscreen>
+  </iframe>
+</p>
 
-> The `.mov` renders as an inline player on GitHub. If it doesn't autoplay in
-> your viewer, download it from [`demo/Screen Recording Demo.mov`](demo/Screen%20Recording%20Demo.mov).
+> GitHub strips raw `<iframe>` tags from rendered Markdown. If the player above
+> is blank, watch it directly on YouTube: https://youtu.be/ctT2hxYgH44
 
 ---
 
