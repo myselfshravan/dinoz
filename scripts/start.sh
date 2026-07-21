@@ -9,7 +9,7 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-PORT=3100 npm -w @dinoz/server start &
+DINOZ_DEBUG="${DINOZ_DEBUG:-1}" PORT=3100 npm -w @dinoz/server start &
 server_pid=$!
 npm -w @dinoz/client run dev -- --host 127.0.0.1 &
 client_pid=$!

@@ -2,6 +2,7 @@ import type { Action, ServerMessage, Snapshot } from '@dinoz/protocol';
 
 export class GameSocketClient {
   private socket: WebSocket | undefined;
+  private readonly debug = import.meta.env.DEV;
 
   constructor(
     private readonly onSnapshot: (snapshot: Snapshot) => void,
@@ -21,6 +22,7 @@ export class GameSocketClient {
   }
 
   sendAction(action: Action): void {
+    this.log('action-sent', { action: action.action, clientTimestamp: action.clientTimestamp });
     this.sendRaw({ type: 'action', action });
   }
 
@@ -38,8 +40,15 @@ export class GameSocketClient {
       return;
     }
     if (message.type === 'welcome') this.onStatus(`Session ${message.sessionId}`);
-    if (message.type === 'snapshot' || message.type === 'gameover') this.onSnapshot(message.snapshot);
+    if (message.type === 'snapshot' || message.type === 'gameover') {
+      this.log('snapshot-received', { tick: message.snapshot.tick, playerY: message.snapshot.player.y, score: message.snapshot.score });
+      this.onSnapshot(message.snapshot);
+    }
     if (message.type === 'gameover') this.onStatus('Game over — reload to start again');
     if (message.type === 'error') this.onStatus(message.message);
+  }
+
+  private log(event: string, data: Record<string, unknown>): void {
+    if (this.debug) console.debug(`[dinoz/client] ${event}`, { at: Date.now(), ...data });
   }
 }

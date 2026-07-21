@@ -13,6 +13,7 @@ export interface GameSessionOptions {
   readonly seed?: number;
   readonly config?: Config;
   readonly autoStart?: boolean;
+  readonly debug?: boolean;
 }
 
 export class GameSession {
@@ -22,12 +23,14 @@ export class GameSession {
   private readonly tickRateHz: number;
   private latestAction: Action = { action: 'Idle' };
   private timer: ReturnType<typeof setInterval> | undefined;
+  private readonly debug: boolean;
 
   constructor(id: string, options: GameSessionOptions = {}) {
     this.id = id;
     const config = options.config ?? DEFAULT_CONFIG;
     this.engine = new GameEngine(config, options.seed ?? 1);
     this.tickRateHz = config.tickRateHz;
+    this.debug = options.debug ?? process.env.DINOZ_DEBUG === '1';
     if (options.autoStart ?? true) this.start();
   }
 
@@ -43,6 +46,7 @@ export class GameSession {
 
   onAction(action: Action): void {
     this.latestAction = action;
+    this.log('action-received', { action: action.action, clientTimestamp: action.clientTimestamp });
   }
 
   /** Advance one tick synchronously. Exposed for deterministic integration tests. */
@@ -51,6 +55,7 @@ export class GameSession {
     this.engine.onInput(this.latestAction);
     this.engine.tick();
     const snapshot = this.engine.getSnapshot();
+    this.log('tick', { appliedAction: this.latestAction.action, tick: snapshot.tick, playerY: snapshot.player.y, score: snapshot.score });
     this.broadcast(snapshot.gameOver ? { type: 'gameover', snapshot } : { type: 'snapshot', snapshot });
     if (snapshot.gameOver) this.stop();
     return snapshot;
@@ -73,5 +78,9 @@ export class GameSession {
 
   private send(connection: SessionConnection, message: ServerMessage): void {
     connection.send(JSON.stringify(message));
+  }
+
+  private log(event: string, data: Record<string, unknown>): void {
+    if (this.debug) console.debug(`[dinoz/server] ${event}`, { at: Date.now(), sessionId: this.id, ...data });
   }
 }
