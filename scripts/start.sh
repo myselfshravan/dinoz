@@ -4,10 +4,39 @@ set -euo pipefail
 project_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$project_root"
 
+stop_listener() {
+  local port="$1"
+  local pids
+  pids="$(lsof -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null || true)"
+  if [[ -z "$pids" ]]; then
+    return
+  fi
+
+  echo "Stopping existing listener(s) on port $port: $pids"
+  kill $pids 2>/dev/null || true
+  for _ in {1..20}; do
+    sleep 0.1
+    if ! lsof -tiTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1; then
+      return
+    fi
+  done
+
+  # A tsx/npm process tree may leave its child alive after the parent exits.
+  pids="$(lsof -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null || true)"
+  if [[ -n "$pids" ]]; then
+    echo "Force-stopping remaining listener(s) on port $port: $pids"
+    kill -9 $pids 2>/dev/null || true
+  fi
+}
+
 cleanup() {
-  kill "${server_pid:-}" "${client_pid:-}" "${agent_pid:-}" 2>/dev/null || true
+  stop_listener 3100
+  stop_listener 5173
 }
 trap cleanup EXIT INT TERM
+
+stop_listener 3100
+stop_listener 5173
 
 DINOZ_DEBUG="${DINOZ_DEBUG:-1}" PORT=3100 npm -w @dinoz/server start &
 server_pid=$!
