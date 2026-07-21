@@ -47,28 +47,41 @@ trap cleanup EXIT INT TERM
 stop_listener 3100
 stop_listener 5173
 
+# MODE is the single switch for the whole stack. Set it here or in .env:
+#   DINOZ_MODE=human  (default) → you play in the browser.
+#   DINOZ_MODE=llm              → the LLM agent plays; the browser spectates.
+MODE="${DINOZ_MODE:-human}"
+if [[ "$MODE" != "human" && "$MODE" != "llm" ]]; then
+  echo "Invalid DINOZ_MODE='$MODE' (use 'human' or 'llm'). Defaulting to human."
+  MODE="human"
+fi
+echo "Starting Dinoz in MODE=$MODE"
+
 # Server in WATCH mode: edits to server/ hot-reload automatically, so the
 # browser always talks to current code (stale server = the top "my fix didn't
-# take effect" cause).
-DINOZ_DEBUG="${DINOZ_DEBUG:-1}" PORT=3100 npm -w @dinoz/server run dev &
+# take effect" cause). The server's mode decides who may drive.
+DINOZ_DEBUG="${DINOZ_DEBUG:-1}" DINOZ_MODE="$MODE" PORT=3100 npm -w @dinoz/server run dev &
 server_pid=$!
 npm -w @dinoz/client run dev -- --host 127.0.0.1 &
 client_pid=$!
 
-if [[ -n "${GROQ_API_KEY:-}" ]]; then
-  echo "GROQ_API_KEY loaded — starting the LLM agent on its own 'llm' session."
-  echo "In the browser, click 🧠 LLM to watch it play (prompt/response shown live)."
+if [[ "$MODE" == "llm" ]]; then
+  if [[ -z "${GROQ_API_KEY:-}" ]]; then
+    echo "ERROR: DINOZ_MODE=llm but GROQ_API_KEY is not set. Put it in .env and retry." >&2
+    exit 1
+  fi
+  echo "LLM mode — the agent will drive the 'default' session; the browser spectates."
   # Wait for the server to accept connections before launching the agent, else
   # it races the server boot and exits on ECONNREFUSED.
   for _ in {1..40}; do
     if lsof -tiTCP:3100 -sTCP:LISTEN >/dev/null 2>&1; then break; fi
     sleep 0.25
   done
-  DINOZ_DEBUG="${DINOZ_DEBUG:-1}" DINOZ_WS_URL=ws://127.0.0.1:3100/ws DINOZ_SESSION_ID=llm npm -w @dinoz/agent-llm start &
+  # The server pins everyone to one canonical session, so no session id needed.
+  DINOZ_DEBUG="${DINOZ_DEBUG:-1}" DINOZ_WS_URL=ws://127.0.0.1:3100/ws npm -w @dinoz/agent-llm start &
   agent_pid=$!
 else
-  echo "GROQ_API_KEY is not set; starting human client only."
-  echo "Put GROQ_API_KEY=... in .env (already auto-loaded) to enable the 🧠 LLM player."
+  echo "Human mode — play in the browser. (Set DINOZ_MODE=llm to watch the LLM play.)"
 fi
 
 echo "Dinoz is ready at http://127.0.0.1:5173"

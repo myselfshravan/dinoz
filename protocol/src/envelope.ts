@@ -44,11 +44,21 @@ export type ClientMessage = HelloMessage | ActionMessage;
 
 // ---- server → client/agent -------------------------------------------------
 
-/** Sent in response to `hello`; confirms the seat and assigned session. */
+/** Which actor the SERVER is configured to let drive the game (fixed at boot). */
+export type GameMode = 'human' | 'llm';
+
+/** The seat this specific connection was granted by the server. */
+export type Seat = 'driver' | 'spectator';
+
+/** Sent in response to `hello`; confirms the session, mode, and assigned seat. */
 export interface WelcomeMessage {
   readonly type: 'welcome';
   readonly sessionId: string;
   readonly tickRateHz: number;
+  /** The server's fixed mode — decides who is allowed to drive. */
+  readonly mode: GameMode;
+  /** This connection's seat: 'driver' sends actions, 'spectator' only observes. */
+  readonly seat: Seat;
 }
 
 /** A wrapped world snapshot for one tick. */

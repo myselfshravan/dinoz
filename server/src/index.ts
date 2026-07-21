@@ -6,21 +6,25 @@ import { createWebSocketServer } from './ws/wsServer.ts';
 
 const port = Number(process.env.PORT ?? 3100);
 
-// Difficulty policy (composition root): sessions whose id ends in ':slow' — or
-// the well-known 'llm' session — tick slower so a high-latency actor (e.g. a
-// remote model taking ~1s per decision) has time to react. The server stays
-// agnostic of WHO plays; it only maps a session id to a difficulty Config.
-const SLOW_TICK_HZ = 30;
-const sessions = new SessionManager((id) =>
-  id === 'llm' || id.endsWith(':slow')
-    ? { ...DEFAULT_CONFIG, tickRateHz: SLOW_TICK_HZ }
-    : undefined,
-);
-const ws = createWebSocketServer(sessions);
+// MODE is fixed at boot from the environment — this is the single source of
+// truth for WHO may drive the game. There is no runtime toggle, so browser,
+// server, and agent can never disagree about the current mode (that runtime
+// negotiation was the source of the earlier session races).
+//   DINOZ_MODE=human → the browser drives; agents are refused a seat.
+//   DINOZ_MODE=llm   → the LLM agent drives; browsers are seated as spectators.
+const mode = process.env.DINOZ_MODE === 'llm' ? 'llm' : 'human';
+
+// One session for everyone. In llm mode it ticks slower so a remote model has
+// time to react (latency-as-difficulty); in human mode it uses the default rate.
+const LLM_TICK_HZ = Number(process.env.DINOZ_LLM_TICK_HZ ?? 5);
+const config = mode === 'llm' ? { ...DEFAULT_CONFIG, tickRateHz: LLM_TICK_HZ } : DEFAULT_CONFIG;
+
+const sessions = new SessionManager(() => config);
+const ws = createWebSocketServer(sessions, mode);
 
 const http = createServer((_request, response) => {
   response.writeHead(200, { 'content-type': 'application/json' });
-  response.end(JSON.stringify({ service: 'dinoz-server', status: 'ok' }));
+  response.end(JSON.stringify({ service: 'dinoz-server', status: 'ok', mode }));
 });
 
 http.on('upgrade', (request, socket, head) => {
@@ -32,7 +36,7 @@ http.on('upgrade', (request, socket, head) => {
 });
 
 http.listen(port, () => {
-  console.log(`[dinoz/server] listening on http://localhost:${port} (ws: /ws)`);
+  console.log(`[dinoz/server] listening on http://localhost:${port} (ws: /ws) — MODE=${mode}`);
 });
 
 function shutdown(): void {

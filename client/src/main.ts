@@ -5,19 +5,17 @@ import { GameState } from './state/GameState.ts';
 import { Inspector } from './ui/Inspector.ts';
 
 /**
- * main — wires transport, rendering, input, and the Human/LLM toggle.
+ * main — wires transport, rendering, input, and the mode indicator.
  *
- * The browser and the LLM agent share ONE session so the human can either play
- * it (Human mode) or watch the agent play it (LLM mode). The client stays
- * agnostic of the LLM: in LLM mode it simply spectates and renders whatever
- * opaque trace the server relays via `peerAction`.
+ * The game MODE (human vs llm) is fixed by the SERVER at boot (DINOZ_MODE) — it
+ * is NOT a runtime toggle. This removes the session races entirely: the browser
+ * just connects, and the server's `welcome` tells it whether it is the driver
+ * (human mode) or a spectator watching the LLM agent (llm mode). The on-screen
+ * buttons reflect that server mode; switching means restarting the server with a
+ * different DINOZ_MODE.
  */
 
-// Human plays their own session; the LLM agent drives a separate 'llm' session
-// which the browser spectates. Separate seats mean the two never fight for the
-// same seat.
-const HUMAN_SESSION = 'default';
-const LLM_SESSION = 'llm';
+const SESSION = 'default';
 
 const $ = <T extends HTMLElement>(sel: string): T => {
   const el = document.querySelector<T>(sel);
@@ -37,6 +35,7 @@ const inspector = new Inspector();
 
 type Mode = 'human' | 'llm';
 let mode: Mode = 'human';
+let seat: 'driver' | 'spectator' = 'driver';
 
 const setStatus = (text: string): void => {
   connEl.textContent = text;
@@ -44,50 +43,54 @@ const setStatus = (text: string): void => {
   connEl.classList.toggle('over', text.startsWith('Game over'));
 };
 
+/** Reflect the server-decided mode in the indicator buttons (read-only). */
+function reflectMode(): void {
+  humanBtn.setAttribute('aria-pressed', String(mode === 'human'));
+  llmBtn.setAttribute('aria-pressed', String(mode === 'llm'));
+  if (mode === 'human') inspector.setHuman();
+  else inspector.setWaitingForLlm();
+}
+
 const client = new GameSocketClient({
   onSnapshot: (snapshot, receivedAtMs) => {
     state.update(snapshot, receivedAtMs);
     scoreEl.textContent = String(snapshot.score);
   },
   onStatus: setStatus,
-  onWelcome: (tickRateHz) => renderer.setTickRate(tickRateHz),
+  onWelcome: (info) => {
+    mode = info.mode;
+    seat = info.seat;
+    renderer.setTickRate(info.tickRateHz);
+    reflectMode();
+  },
   onPeerAction: (action, meta) => {
-    // Only meaningful while spectating the LLM; render its relayed trace.
+    // In llm mode the browser spectates and renders the agent's relayed trace.
     if (mode === 'llm') inspector.renderPeerAction(action.action, meta);
   },
 });
 
-// Human input → actions. The handler contains no game rules; only key mapping.
+// Human input → actions. Only meaningful when the server seated us as driver
+// (human mode). In llm mode `seat` is 'spectator' and keys are ignored locally;
+// the server would ignore them anyway.
 const input = new InputHandler((action) => {
-  if (mode !== 'human') return; // in LLM mode the agent drives the seat
+  if (seat !== 'driver') return;
   client.sendAction(action);
   inspector.renderHumanAction(action.action);
 });
 input.attach();
 
-function applyMode(next: Mode): void {
-  mode = next;
-  humanBtn.setAttribute('aria-pressed', String(next === 'human'));
-  llmBtn.setAttribute('aria-pressed', String(next === 'llm'));
-
-  if (next === 'human') {
-    inspector.setHuman();
-    // Drive the human session directly.
-    client.connect({ sessionId: HUMAN_SESSION });
-  } else {
-    inspector.setWaitingForLlm();
-    // Spectate the LLM session; the separate LLM agent drives it.
-    client.connect({ sessionId: LLM_SESSION, spectator: true });
-  }
-}
-
-humanBtn.addEventListener('click', () => applyMode('human'));
-llmBtn.addEventListener('click', () => applyMode('llm'));
-
-// R restarts (human mode): reconnect for a fresh session state.
+// R restarts the current game (reconnect for a fresh session state). Works in
+// human mode; in llm mode the agent owns restarts.
 window.addEventListener('keydown', (event) => {
-  if (event.code === 'KeyR') applyMode(mode);
+  if (event.code === 'KeyR') client.connect({ sessionId: SESSION });
 });
 
+// The mode buttons are indicators, not controls — clicking explains how to switch.
+const explainSwitch = (): void => {
+  setStatus('Mode is set by the server — restart with DINOZ_MODE=human|llm to switch.');
+};
+humanBtn.addEventListener('click', explainSwitch);
+llmBtn.addEventListener('click', explainSwitch);
+
 renderer.start();
-applyMode('human');
+client.connect({ sessionId: SESSION });

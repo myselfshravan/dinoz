@@ -1,6 +1,6 @@
 /** Fixed-rate, server-authoritative driver for one single-seat game. */
 
-import type { Action, ServerMessage, Snapshot } from '@dinoz/protocol';
+import type { Action, GameMode, ServerMessage, Snapshot } from '@dinoz/protocol';
 
 import { DEFAULT_CONFIG, type Config } from '../core/Config.ts';
 import { GameEngine } from '../core/GameEngine.ts';
@@ -12,6 +12,8 @@ export interface SessionConnection {
 export interface AttachOptions {
   /** A spectator only observes — it never drives the seat nor keeps games alive. */
   readonly spectator?: boolean;
+  /** The server's fixed mode, echoed to the client in the welcome message. */
+  readonly mode?: GameMode;
 }
 
 export interface SubmitOptions {
@@ -80,7 +82,13 @@ export class GameSession {
     this.connections.add(connection);
     if (options.spectator !== true) this.drivers.add(connection);
 
-    this.send(connection, { type: 'welcome', sessionId: this.id, tickRateHz: this.tickRateHz });
+    this.send(connection, {
+      type: 'welcome',
+      sessionId: this.id,
+      tickRateHz: this.tickRateHz,
+      mode: options.mode ?? 'human',
+      seat: options.spectator === true ? 'spectator' : 'driver',
+    });
 
     // A driver joining a finished/idle game starts a fresh one so they always
     // arrive to a live game (this is also how "R to restart" reconnect works).

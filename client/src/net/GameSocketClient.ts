@@ -1,10 +1,18 @@
-import type { Action, ServerMessage, Snapshot } from '@dinoz/protocol';
+import type { Action, GameMode, Seat, ServerMessage, Snapshot } from '@dinoz/protocol';
 
 export interface ConnectOptions {
-  /** Join a specific shared session (so a human can spectate the LLM agent). */
+  /** Join a specific session (everyone shares 'default'). */
   readonly sessionId?: string;
-  /** Observe only — never drive the seat. Used while watching the LLM play. */
+  /** Observe only — never drive. The server also enforces this from its mode. */
   readonly spectator?: boolean;
+}
+
+/** What the server told us on connect: its fixed mode and our granted seat. */
+export interface WelcomeInfo {
+  readonly mode: GameMode;
+  readonly seat: Seat;
+  readonly tickRateHz: number;
+  readonly sessionId: string;
 }
 
 export interface GameSocketHandlers {
@@ -12,8 +20,8 @@ export interface GameSocketHandlers {
   onSnapshot: (snapshot: Snapshot, receivedAtMs: number) => void;
   /** Human-readable connection/status text for the HUD. */
   onStatus: (status: string) => void;
-  /** The server told us its tick rate — used for smooth interpolation. */
-  onWelcome?: (tickRateHz: number) => void;
+  /** The server confirmed the connection: its mode, our seat, and tick rate. */
+  onWelcome?: (info: WelcomeInfo) => void;
   /** Another actor (e.g. the LLM agent) acted; `meta` is its opaque trace. */
   onPeerAction?: (action: Action, meta: unknown) => void;
 }
@@ -73,8 +81,13 @@ export class GameSocketClient {
 
     switch (message.type) {
       case 'welcome':
-        this.handlers.onStatus(`Session ${message.sessionId}`);
-        this.handlers.onWelcome?.(message.tickRateHz);
+        this.handlers.onStatus(`Session ${message.sessionId} · ${message.mode} · ${message.seat}`);
+        this.handlers.onWelcome?.({
+          mode: message.mode,
+          seat: message.seat,
+          tickRateHz: message.tickRateHz,
+          sessionId: message.sessionId,
+        });
         break;
       case 'snapshot':
       case 'gameover':
