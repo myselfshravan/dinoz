@@ -7,30 +7,30 @@ This repository is a monorepo for the deterministic, server-authoritative Dinoz 
 ```mermaid
 flowchart TD
   subgraph Workspace
-    Protocol[@dinoz/protocol]
-    Server[@dinoz/server]
-    Client[client]
-    Agents[agents/*]
+    Protocol["@dinoz/protocol"]
+    Server["@dinoz/server"]
+    Client["client"]
+    Agents["agents/*"]
   end
 
-  subgraph Protocol
-    Actions[(Action, ActionType)]
-    Snapshot[(Snapshot, ObstacleSnapshot, ObstacleType)]
-    Envelope[(HelloMessage, ActionMessage, WelcomeMessage, SnapshotMessage, GameOverMessage, ErrorMessage)]
+  subgraph ProtocolPkg
+    Actions["Action, ActionType"]
+    Snapshot["Snapshot, ObstacleSnapshot, ObstacleType"]
+    Envelope["HelloMessage, ActionMessage, WelcomeMessage, SnapshotMessage, GameOverMessage, ErrorMessage"]
   end
 
-  subgraph Server
-    HTTP[HTTP Server]
-    WS[WebSocketServer]
-    SessionManager[SessionManager]
-    GameSession[GameSession]
-    GameEngine[GameEngine]
-    ObstacleSpawner[ObstacleSpawner]
-    Physics[Physics]
-    Collision[Collision]
-    RNG[Rng]
-    Config[DEFAULT_CONFIG]
-    ParseProtocol[parseClientMessage]
+  subgraph ServerPkg
+    HTTP["HTTP Server"]
+    WS["WebSocketServer"]
+    SessionManager["SessionManager"]
+    GameSession["GameSession"]
+    GameEngine["GameEngine"]
+    ObstacleSpawner["ObstacleSpawner"]
+    Physics["Physics"]
+    Collision["Collision"]
+    RNG["Rng"]
+    Config["DEFAULT_CONFIG"]
+    ParseProtocol["parseClientMessage"]
   end
 
   Client -->|WebSocket /ws| HTTP

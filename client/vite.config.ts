@@ -6,7 +6,10 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      // Static files served directly; the WS endpoint lives on the server.
+      '/ws': {
+        target: 'ws://127.0.0.1:3100',
+        ws: true,
+      },
     },
   },
   build: {
