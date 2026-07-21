@@ -7,14 +7,18 @@
  * This is the server → client/agent direction.
  */
 
-/** A logical obstacle kind. Adding a new type only touches the server's spawner. */
-export type ObstacleType =
-  | 'cactus' // ground obstacle (y = 0); jump over it
-  | 'bird'; // airborne obstacle (y = 1); stay grounded to avoid
+/**
+ * A logical obstacle kind. The game is intentionally simple — a single ground
+ * obstacle, like the classic Dino cactus. The union is kept as a named type so
+ * a new kind only touches the server's spawner + this line, never consumers'
+ * control flow.
+ */
+export type ObstacleType = 'cactus';
 
 /**
  * A single obstacle cell as seen by consumers. The id is stable for the life of
- * the obstacle so a renderer/policy can track it across ticks.
+ * the obstacle so a renderer/policy can track it across ticks (and interpolate
+ * its motion smoothly between ticks).
  */
 export interface ObstacleSnapshot {
   readonly id: number;

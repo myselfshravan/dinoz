@@ -102,6 +102,21 @@ flowchart TD
     - Seeded deterministic random number generator.
   - `src/core/Config.ts`
     - Central tuning parameters for game behavior.
+ 
+## GameEngine
+- `src/core/GameEngine.ts` is the pure deterministic game loop.
+- `onInput(action)` stages the latest action for the next tick.
+- `tick()` advances exactly one simulation tick:
+  1. apply jump state to the player,
+  2. spawn obstacles deterministically via seeded RNG,
+  3. move obstacles left,
+  4. check collisions,
+  5. score passed obstacles,
+  6. increment the tick counter.
+- `getSnapshot()` returns an immutable projection of world state:
+  - tick, player position, obstacles, score, gameOver.
+- `reset(seed)` reinitializes the engine deterministically for replay/training.
+- The engine is intentionally unaware of WebSockets, timers, rendering, or actor identity.
 
 ## WebSocket API
 

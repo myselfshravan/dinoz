@@ -38,7 +38,10 @@ trap cleanup EXIT INT TERM
 stop_listener 3100
 stop_listener 5173
 
-DINOZ_DEBUG="${DINOZ_DEBUG:-1}" PORT=3100 npm -w @dinoz/server start &
+# Server in WATCH mode: edits to server/ hot-reload automatically, so the
+# browser always talks to current code (stale server = the top "my fix didn't
+# take effect" cause).
+DINOZ_DEBUG="${DINOZ_DEBUG:-1}" PORT=3100 npm -w @dinoz/server run dev &
 server_pid=$!
 npm -w @dinoz/client run dev -- --host 127.0.0.1 &
 client_pid=$!
@@ -49,6 +52,7 @@ if [[ -n "${GROQ_API_KEY:-}" ]]; then
 else
   echo "GROQ_API_KEY is not set; starting human client only."
   echo "To enable the autonomous LLM player: export GROQ_API_KEY=... && ./scripts/start.sh"
+  echo "To watch the heuristic agent play:   DINOZ_WS_URL=ws://127.0.0.1:3100/ws npm -w @dinoz/agent-heuristic start"
 fi
 
 echo "Dinoz is ready at http://127.0.0.1:5173"

@@ -1,13 +1,25 @@
 import type { Action } from '@dinoz/protocol';
 
-/** Converts keyboard press duration into protocol actions; it contains no game rules. */
+/**
+ * Translates keyboard input into protocol actions. Contains NO game rules — it
+ * only decides which Action to emit and when. The engine owns all physics.
+ *
+ * Feel (classic Dino):
+ *   - Press Up/Space  → emit JumpShort IMMEDIATELY (zero perceived latency).
+ *   - Keep holding     → after `longPressMs`, upgrade to JumpLong so the dino
+ *                        floats a second tick and can clear a group.
+ *   - Release          → emit Idle so the server's latest-action replay stops
+ *                        re-triggering a jump once the dino has landed.
+ *
+ * Emitting on key-DOWN (not key-up) is what makes the control feel instant.
+ */
 export class InputHandler {
-  private pressedAt: number | undefined;
-  private releaseTimer: number | undefined;
+  private held = false;
+  private longTimer: number | undefined;
 
   constructor(
     private readonly sendAction: (action: Action) => void,
-    private readonly longPressMs = 180,
+    private readonly longPressMs = 140,
     private readonly debug = import.meta.env.DEV,
   ) {}
 
@@ -19,32 +31,50 @@ export class InputHandler {
     return () => {
       target.removeEventListener('keydown', down);
       target.removeEventListener('keyup', up);
+      this.clearLongTimer();
     };
   }
 
+  private static isJumpKey(event: KeyboardEvent): boolean {
+    return event.code === 'Space' || event.code === 'ArrowUp';
+  }
+
   private onKeyDown(event: KeyboardEvent): void {
-    if (event.code !== 'Space' && event.code !== 'ArrowUp') return;
+    if (!InputHandler.isJumpKey(event)) return;
     event.preventDefault();
-    if (event.repeat || this.pressedAt !== undefined) return;
-    this.pressedAt = performance.now();
-    this.log('key-down', { code: event.code });
+    if (event.repeat || this.held) return; // ignore OS key-repeat
+    this.held = true;
+
+    // Fire instantly — this is the responsiveness fix.
+    this.emit('JumpShort');
+
+    // If the key is still down after the threshold, upgrade to a long jump.
+    this.clearLongTimer();
+    this.longTimer = window.setTimeout(() => {
+      if (this.held) this.emit('JumpLong');
+    }, this.longPressMs);
   }
 
   private onKeyUp(event: KeyboardEvent): void {
-    if (event.code !== 'Space' && event.code !== 'ArrowUp') return;
+    if (!InputHandler.isJumpKey(event)) return;
     event.preventDefault();
-    if (this.pressedAt === undefined) return;
-    const action: Action = { action: performance.now() - this.pressedAt >= this.longPressMs ? 'JumpLong' : 'JumpShort', clientTimestamp: Date.now() };
-    const heldMs = performance.now() - this.pressedAt;
-    this.pressedAt = undefined;
-    this.log('key-up', { code: event.code, heldMs: Math.round(heldMs), action: action.action });
-    this.sendAction(action);
-    if (this.releaseTimer !== undefined) window.clearTimeout(this.releaseTimer);
-    // Prevent the server's latest-action replay from triggering another jump.
-    this.releaseTimer = window.setTimeout(() => {
-      this.log('idle-release', {});
-      this.sendAction({ action: 'Idle' });
-    }, 80);
+    if (!this.held) return;
+    this.held = false;
+    this.clearLongTimer();
+    // Stop replaying a jump: the server holds the last action until replaced.
+    this.emit('Idle');
+  }
+
+  private emit(action: Action['action']): void {
+    this.log('emit', { action });
+    this.sendAction({ action, clientTimestamp: Date.now() });
+  }
+
+  private clearLongTimer(): void {
+    if (this.longTimer !== undefined) {
+      window.clearTimeout(this.longTimer);
+      this.longTimer = undefined;
+    }
   }
 
   private log(event: string, data: Record<string, unknown>): void {

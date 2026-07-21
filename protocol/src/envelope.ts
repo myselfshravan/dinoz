@@ -16,12 +16,27 @@ export interface HelloMessage {
   readonly type: 'hello';
   readonly role?: 'human' | 'agent';
   readonly sessionId?: string;
+  /**
+   * If true, this connection only observes — it never drives the seat. A human
+   * browser sets this while watching an agent play. Purely informational to the
+   * server (it simply won't apply a spectator's actions).
+   */
+  readonly spectator?: boolean;
 }
 
-/** A wrapped player action. */
+/**
+ * A wrapped player action.
+ *
+ * `meta` is OPAQUE, OPTIONAL, actor-authored context (e.g. an LLM's prompt and
+ * response) that the server relays verbatim to other peers so a spectator can
+ * visualize it. The server and the engine NEVER read or interpret `meta` — it
+ * carries no game state and does not affect the simulation. This is what keeps
+ * the server and client agnostic of any particular actor (LLM or otherwise).
+ */
 export interface ActionMessage {
   readonly type: 'action';
   readonly action: Action;
+  readonly meta?: unknown;
 }
 
 /** Anything a client (browser or agent) may send to the server. */
@@ -48,6 +63,18 @@ export interface GameOverMessage {
   readonly snapshot: Snapshot;
 }
 
+/**
+ * Relay of another peer's action to spectators in the same session. Carries the
+ * opaque `meta` the acting peer supplied. The server forwards this without ever
+ * inspecting `meta`; only a peer that understands it (the browser's inspector)
+ * makes sense of it.
+ */
+export interface PeerActionMessage {
+  readonly type: 'peerAction';
+  readonly action: Action;
+  readonly meta?: unknown;
+}
+
 export interface ErrorMessage {
   readonly type: 'error';
   readonly message: string;
@@ -58,4 +85,5 @@ export type ServerMessage =
   | WelcomeMessage
   | SnapshotMessage
   | GameOverMessage
+  | PeerActionMessage
   | ErrorMessage;

@@ -9,6 +9,13 @@ export interface SessionConnection {
   send(data: string): void;
 }
 
+export interface SubmitOptions {
+  /** Opaque, actor-authored context relayed to other peers (never inspected). */
+  readonly meta?: unknown;
+  /** The connection that produced this action; it won't receive the relay. */
+  readonly from?: SessionConnection;
+}
+
 export interface GameSessionOptions {
   readonly seed?: number;
   readonly config?: Config;
@@ -44,9 +51,25 @@ export class GameSession {
     this.connections.delete(connection);
   }
 
-  onAction(action: Action): void {
+  onAction(action: Action, options: SubmitOptions = {}): void {
     this.latestAction = action;
     this.log('action-received', { action: action.action, clientTimestamp: action.clientTimestamp });
+
+    // Relay the driving actor's action + opaque meta to spectators so they can
+    // visualize who is playing (e.g. an LLM's prompt/response). The server never
+    // reads `meta`; it is forwarded verbatim.
+    this.relayPeerAction(action, options);
+  }
+
+  private relayPeerAction(action: Action, options: SubmitOptions): void {
+    const message: ServerMessage = {
+      type: 'peerAction',
+      action,
+      ...(options.meta === undefined ? {} : { meta: options.meta }),
+    };
+    for (const connection of this.connections) {
+      if (connection !== options.from) this.send(connection, message);
+    }
   }
 
   /** Advance one tick synchronously. Exposed for deterministic integration tests. */

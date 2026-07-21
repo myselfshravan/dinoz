@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { GameEngine } from './GameEngine.ts';
 import { DEFAULT_CONFIG } from './Config.ts';
 import { createRng } from './rng.ts';
-import type { Action } from '@dinoz/protocol';
+import type { Action, Snapshot } from '@dinoz/protocol';
 
 /** Run a deterministic sequence of actions through a fresh engine. */
 function run(seed: number, actions: readonly Action[]): Snapshot[] {
@@ -22,8 +22,28 @@ const IDLE: Action = { action: 'Idle' };
 const SHORT: Action = { action: 'JumpShort' };
 const LONG: Action = { action: 'JumpLong' };
 
+/**
+ * Tiny jump durations (short=1, long=2) so the mechanic tests read cleanly and
+ * are independent of the production tuning in DEFAULT_CONFIG.
+ */
+const JUMP_CONFIG = { ...DEFAULT_CONFIG, shortJumpTicks: 1, longJumpTicks: 2 };
+
+/**
+ * Minimal survival policy for tests: long-jump when a ground obstacle is one
+ * cell away (about to reach the player), otherwise idle. A long jump clears a
+ * full group; the player is airborne on the tick the obstacle arrives at
+ * playerX, so it survives indefinitely. Lets us exercise scoring realistically.
+ */
+function survive(snap: Snapshot, playerX = DEFAULT_CONFIG.playerX): Action {
+  const threat = snap.obstacles.some((o) => o.x === playerX + 1);
+  return threat ? LONG : IDLE;
+}
+
 test('determinism: same seed + same actions => identical snapshots', () => {
-  const seq: Action[] = [IDLE, SHORT, IDLE, LONG, IDLE, IDLE, SHORT, IDLE];
+  // Long enough to spawn several obstacles (first spawn is ~minSpawnGap ticks).
+  const seq: Action[] = Array.from({ length: 80 }, (_, i) =>
+    i % 10 === 0 ? SHORT : IDLE,
+  );
   const a = run(42, seq);
   const b = run(42, seq);
   assert.deepEqual(a, b, 'two runs with identical seed/actions must match');
@@ -33,8 +53,8 @@ test('determinism: same seed + same actions => identical snapshots', () => {
   assert.notDeepEqual(a, c, 'different seeds should diverge');
 });
 
-test('JumpShort keeps the player airborne for exactly one tick', () => {
-  const engine = new GameEngine(undefined, 1);
+test('JumpShort: airborne for exactly shortJumpTicks (a hop)', () => {
+  const engine = new GameEngine(JUMP_CONFIG, 1); // short = 1
   engine.onInput(SHORT);
   engine.tick();
   assert.equal(engine.getSnapshot().player.y, 1, 'airborne on jump tick');
@@ -43,8 +63,8 @@ test('JumpShort keeps the player airborne for exactly one tick', () => {
   assert.equal(engine.getSnapshot().player.y, 0, 'landed the very next tick');
 });
 
-test('JumpLong keeps the player airborne for exactly two ticks', () => {
-  const engine = new GameEngine(undefined, 1);
+test('JumpLong: airborne for exactly longJumpTicks (a float)', () => {
+  const engine = new GameEngine(JUMP_CONFIG, 1); // long = 2
   engine.onInput(LONG);
   engine.tick();
   assert.equal(engine.getSnapshot().player.y, 1, 'airborne tick 1');
@@ -56,9 +76,9 @@ test('JumpLong keeps the player airborne for exactly two ticks', () => {
   assert.equal(engine.getSnapshot().player.y, 0, 'landed tick 3');
 });
 
-test('actions while airborne are ignored; the current jump completes', () => {
-  const engine = new GameEngine(undefined, 1);
-  engine.onInput(LONG); // airborneTicks = 2
+test('actions while airborne are ignored; the committed jump completes', () => {
+  const engine = new GameEngine(JUMP_CONFIG, 1); // long = 2
+  engine.onInput(LONG);
   engine.tick();
   // Mid-jump, attempt another jump — must be ignored.
   engine.onInput(SHORT);
@@ -67,6 +87,26 @@ test('actions while airborne are ignored; the current jump completes', () => {
   engine.onInput(IDLE);
   engine.tick();
   assert.equal(engine.getSnapshot().player.y, 0, 'lands after 2 ticks, not 1+1');
+});
+
+test('a held jump only fires once — you must release before jumping again', () => {
+  const engine = new GameEngine(JUMP_CONFIG, 1); // short = 1
+  // Hold JumpShort continuously.
+  engine.onInput(SHORT);
+  engine.tick();
+  assert.equal(engine.getSnapshot().player.y, 1, 'hop on first press');
+  engine.onInput(SHORT); // still held, never released
+  engine.tick();
+  assert.equal(engine.getSnapshot().player.y, 0, 'grounded — no auto re-hop while held');
+  engine.onInput(SHORT); // still held
+  engine.tick();
+  assert.equal(engine.getSnapshot().player.y, 0, 'still grounded until released');
+  // Release, then press again → hops.
+  engine.onInput(IDLE);
+  engine.tick();
+  engine.onInput(SHORT);
+  engine.tick();
+  assert.equal(engine.getSnapshot().player.y, 1, 'hops again after a release');
 });
 
 test('snapshot is immutable and leaks no internal fields', () => {
@@ -80,88 +120,96 @@ test('snapshot is immutable and leaks no internal fields', () => {
   // No internal engine fields leaked:
   assert.equal('nextObstacleId' in snap, false);
   assert.equal('airborneTicks' in snap.player, false);
+  assert.equal('awaitingRelease' in snap.player, false);
   if (snap.obstacles.length > 0) {
     const o = snap.obstacles[0]!;
     assert.deepEqual(Object.keys(o).sort(), ['id', 'type', 'x']);
     assert.equal('scored' in o, false);
-    assert.equal('y' in o, false);
   }
 });
 
 test('score increments once per cell that fully passes the player', () => {
-  // Airborne birds cannot collide with an idle player, ensuring the score path
-  // is exercised before a terminal state can cut the run short.
-  const engine = new GameEngine({ ...DEFAULT_CONFIG, birdChance: 1 }, 99);
+  // Play with a survival policy so the run is not cut short on the first cactus.
+  const engine = new GameEngine(undefined, 99);
   let prevScore = 0;
   let scoreIncrements = 0;
-  for (let i = 0; i < 400; i++) {
-    engine.onInput(IDLE);
+  for (let i = 0; i < 500; i++) {
+    engine.onInput(survive(engine.getSnapshot()));
     engine.tick();
     const s = engine.getSnapshot();
     if (s.score > prevScore) {
       scoreIncrements++;
-      // Score only ever increases by exactly 1 at a time.
-      assert.equal(s.score - prevScore, 1);
+      assert.equal(s.score - prevScore, 1, 'score only ever rises by exactly 1');
       prevScore = s.score;
     }
     if (s.gameOver) break;
   }
-  // Idle playthrough will hit a cactus eventually; still, some cells passed.
-  assert.ok(scoreIncrements >= 1, 'at least one obstacle should pass before game over');
-  assert.equal(engine.getSnapshot().score, prevScore);
+  assert.ok(scoreIncrements >= 3, 'multiple obstacles should pass during a survived run');
 });
 
-test('collision: jumping over a cactus at the right tick avoids game over', () => {
-  // Plant a deterministic scenario by jumping precisely when a cactus reaches
-  // the player. We scan the idle stream for the tick where a ground obstacle
-  // is one cell away, then jump so y=1 when it is at playerX.
+test('a well-timed jump clears an obstacle; a survival policy never dies', () => {
   const engine = new GameEngine(undefined, 1234);
-  let jumpedOver = false;
-  for (let i = 0; i < 600 && !engine.isGameOver; i++) {
-    const snap = engine.getSnapshot();
-    // A cactus currently at playerX+1 will be at playerX after this tick's move.
-    const threat = snap.obstacles.find((o) => o.type === 'cactus' && o.x === 5);
-    const action: Action = threat ? SHORT : IDLE;
-    engine.onInput(action);
+  for (let i = 0; i < 1000 && !engine.isGameOver; i++) {
+    engine.onInput(survive(engine.getSnapshot()));
     engine.tick();
-    if (threat) jumpedOver = true;
   }
-  // We must have attempted at least one well-timed jump.
-  assert.ok(jumpedOver, 'scenario should have presented at least one jumpable cactus');
+  assert.equal(engine.isGameOver, false, 'survival policy should clear every obstacle');
+  assert.ok(engine.getSnapshot().score > 0, 'and should have scored along the way');
 });
 
-test('group obstacles spawn as multiple cells and each scores independently', () => {
-  // Force the relevant obstacle variants so this unit test does not depend on
-  // a particular PRNG sequence. Birds keep the idle player alive to observe it.
-  const engine = new GameEngine({ ...DEFAULT_CONFIG, groupChance: 1, birdChance: 1 }, 5);
-  const snapshots: Snapshot[] = [];
+test('an idle player eventually collides with a cactus (game over)', () => {
+  const engine = new GameEngine(undefined, 7);
+  let died = false;
   for (let i = 0; i < 300; i++) {
     engine.onInput(IDLE);
     engine.tick();
-    snapshots.push(engine.getSnapshot());
+    if (engine.isGameOver) {
+      died = true;
+      break;
+    }
+  }
+  assert.ok(died, 'standing still must lead to a collision');
+});
+
+test('group obstacles spawn as multiple contiguous cells', () => {
+  // Force grouping; observe the group in early snapshots (before it reaches us).
+  const engine = new GameEngine({ ...DEFAULT_CONFIG, groupChance: 1 }, 5);
+  let foundGroup = false;
+  for (let i = 0; i < 60 && !foundGroup; i++) {
+    engine.onInput(IDLE);
+    engine.tick();
+    const xs = engine
+      .getSnapshot()
+      .obstacles.map((o) => o.x)
+      .sort((a, b) => a - b);
+    for (let k = 1; k < xs.length; k++) {
+      if (xs[k]! - xs[k - 1]! === 1) foundGroup = true;
+    }
+  }
+  assert.ok(foundGroup, 'a contiguous group of obstacles should appear');
+});
+
+test('groups are never wider than a long jump can clear', () => {
+  const config = { ...DEFAULT_CONFIG, groupChance: 1, maxGroupSize: 5 };
+  const engine = new GameEngine(config, 3);
+  let maxRun = 0;
+  for (let i = 0; i < 200; i++) {
+    engine.onInput(survive(engine.getSnapshot()));
+    engine.tick();
+    const xs = engine
+      .getSnapshot()
+      .obstacles.map((o) => o.x)
+      .sort((a, b) => a - b);
+    let run = xs.length > 0 ? 1 : 0;
+    let best = run;
+    for (let k = 1; k < xs.length; k++) {
+      run = xs[k]! - xs[k - 1]! === 1 ? run + 1 : 1;
+      best = Math.max(best, run);
+    }
+    maxRun = Math.max(maxRun, best);
     if (engine.isGameOver) break;
   }
-  // Find any tick whose obstacles contain >=2 same-type cells in a contiguous run.
-  let foundGroup = false;
-  for (const s of snapshots) {
-    const byType = new Map<string, number[]>();
-    for (const o of s.obstacles) {
-      const arr = byType.get(o.type) ?? [];
-      arr.push(o.x);
-      byType.set(o.type, arr);
-    }
-    for (const xs of byType.values()) {
-      xs.sort((a, b) => a - b);
-      for (let i = 1; i < xs.length; i++) {
-        if (xs[i]! - xs[i - 1]! === 1) {
-          foundGroup = true;
-          break;
-        }
-      }
-    }
-    if (foundGroup) break;
-  }
-  assert.ok(foundGroup, 'a contiguous group of obstacles should appear for some seed');
+  assert.ok(maxRun <= config.shortJumpTicks, `group width ${maxRun} must be clearable`);
 });
 
 test('rng is deterministic and bounded', () => {
@@ -189,6 +237,3 @@ test('reset restores a clean, deterministic state', () => {
   assert.equal(engine.getSnapshot().score, 0);
   assert.equal(engine.isGameOver, false);
 });
-
-// Re-export for typing only.
-type Snapshot = ReturnType<GameEngine['getSnapshot']>;

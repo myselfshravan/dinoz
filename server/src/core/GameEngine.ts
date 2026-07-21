@@ -21,7 +21,7 @@ import { type Action, type Snapshot, type ObstacleSnapshot, type ObstacleType } 
 
 import { DEFAULT_CONFIG, type Config } from './Config.ts';
 import { createRng, type Rng } from './rng.ts';
-import { applyJump, moveObstacles } from './Physics.ts';
+import { applyJump, moveObstacles, cullObstacles } from './Physics.ts';
 import { isCollision } from './Collision.ts';
 import { ObstacleSpawner } from './ObstacleSpawner.ts';
 import type { WorldState } from './types.ts';
@@ -43,7 +43,7 @@ export class GameEngine {
   private static initialWorld(): WorldState {
     return {
       tick: 0,
-      player: { y: 0, airborneTicks: 0 },
+      player: { y: 0, airborneTicks: 0, awaitingRelease: false },
       obstacles: [],
       score: 0,
       gameOver: false,
@@ -63,7 +63,7 @@ export class GameEngine {
     const action = this.currentAction;
 
     // (1) Resolve the player's jump / vertical state from the staged action.
-    applyJump(this.world.player, action);
+    applyJump(this.world.player, action, this.config.shortJumpTicks, this.config.longJumpTicks);
 
     // (2) Spawn obstacles at the right edge (RNG-driven, deterministic).
     this.spawner.maybeSpawn(this.world);
@@ -79,7 +79,10 @@ export class GameEngine {
     // (5) Score: count cells that have fully passed the player, once each.
     this.scorePassed();
 
-    // (6) Advance time.
+    // (6) Drop obstacles that have left the field (bounded memory).
+    cullObstacles(this.world, -2);
+
+    // (7) Advance time.
     this.world.tick += 1;
 
     // After applying, the staged action is consumed; subsequent ticks without
