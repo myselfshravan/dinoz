@@ -7,23 +7,21 @@
 
 import type { ObstacleType } from '@dinoz/protocol';
 
+/** Which jump (if any) is currently in progress. */
+export type JumpKind = 'none' | 'short' | 'long';
+
 /** The player. x is fixed (Config.playerX); only y and jump state change. */
 export interface Player {
   /** 0 = ground, 1 = airborne. */
   y: number;
   /**
-   * How many ticks the player has been airborne in the current jump (0 when
-   * grounded). While the jump key stays held and this is below the configured
-   * cap, it grows and the player keeps floating — this is the "hold to float"
-   * mechanic. Releasing brings the player down on the next tick.
+   * Airborne ticks REMAINING after the current one (0 when grounded). Set when a
+   * jump starts to the jump's duration; decrements each tick until the player
+   * lands. A long jump can extend a short hop in progress (see applyJump).
    */
   airborneTicks: number;
-  /**
-   * True once a jump has started and the key has NOT yet been released. Prevents
-   * auto-hopping while the key is held down: you must release before you can
-   * jump again.
-   */
-  awaitingRelease: boolean;
+  /** The jump currently in progress, used to allow a one-time short→long extend. */
+  jumpKind: JumpKind;
 }
 
 /**

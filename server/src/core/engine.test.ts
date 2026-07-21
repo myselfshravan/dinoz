@@ -89,24 +89,48 @@ test('actions while airborne are ignored; the committed jump completes', () => {
   assert.equal(engine.getSnapshot().player.y, 0, 'lands after 2 ticks, not 1+1');
 });
 
-test('a held jump only fires once — you must release before jumping again', () => {
-  const engine = new GameEngine(JUMP_CONFIG, 1); // short = 1
-  // Hold JumpShort continuously.
+test('a fresh jump action from the ground always starts a jump', () => {
+  // Edge-detection lives in the session (apply-once). At the ENGINE level, a
+  // jump action while grounded simply jumps — so an agent re-sending JumpShort
+  // after landing hops again immediately (no engine-enforced Idle between).
+  // Use short=2 so "airborne" and "landed" are distinct ticks.
+  const config = { ...JUMP_CONFIG, shortJumpTicks: 2 };
+  const engine = new GameEngine(config, 1);
   engine.onInput(SHORT);
   engine.tick();
-  assert.equal(engine.getSnapshot().player.y, 1, 'hop on first press');
-  engine.onInput(SHORT); // still held, never released
-  engine.tick();
-  assert.equal(engine.getSnapshot().player.y, 0, 'grounded — no auto re-hop while held');
-  engine.onInput(SHORT); // still held
-  engine.tick();
-  assert.equal(engine.getSnapshot().player.y, 0, 'still grounded until released');
-  // Release, then press again → hops.
+  assert.equal(engine.getSnapshot().player.y, 1, 'airborne tick 1');
   engine.onInput(IDLE);
   engine.tick();
+  assert.equal(engine.getSnapshot().player.y, 1, 'airborne tick 2 (committed)');
+  engine.onInput(IDLE);
+  engine.tick();
+  assert.equal(engine.getSnapshot().player.y, 0, 'landed');
+  // Immediately jump again with no intervening Idle-release requirement.
   engine.onInput(SHORT);
   engine.tick();
-  assert.equal(engine.getSnapshot().player.y, 1, 'hops again after a release');
+  assert.equal(engine.getSnapshot().player.y, 1, 'hops again — no forced release at engine level');
+});
+
+test('a long jump extends a short hop in progress (hold to float)', () => {
+  // short=2, long=4 so the extension is observable.
+  const config = { ...JUMP_CONFIG, shortJumpTicks: 2, longJumpTicks: 4 };
+  const engine = new GameEngine(config, 1);
+  engine.onInput(SHORT);
+  engine.tick();
+  assert.equal(engine.getSnapshot().player.y, 1, 'short hop tick 1');
+  // Upgrade to long while airborne → floats to the long duration (4 total).
+  engine.onInput(LONG);
+  engine.tick();
+  assert.equal(engine.getSnapshot().player.y, 1, 'tick 2');
+  engine.onInput(IDLE);
+  engine.tick();
+  assert.equal(engine.getSnapshot().player.y, 1, 'tick 3 (extended beyond short=2)');
+  engine.onInput(IDLE);
+  engine.tick();
+  assert.equal(engine.getSnapshot().player.y, 1, 'tick 4 (still airborne, long=4)');
+  engine.onInput(IDLE);
+  engine.tick();
+  assert.equal(engine.getSnapshot().player.y, 0, 'lands after the long duration');
 });
 
 test('snapshot is immutable and leaks no internal fields', () => {
@@ -120,7 +144,7 @@ test('snapshot is immutable and leaks no internal fields', () => {
   // No internal engine fields leaked:
   assert.equal('nextObstacleId' in snap, false);
   assert.equal('airborneTicks' in snap.player, false);
-  assert.equal('awaitingRelease' in snap.player, false);
+  assert.equal('jumpKind' in snap.player, false);
   if (snap.obstacles.length > 0) {
     const o = snap.obstacles[0]!;
     assert.deepEqual(Object.keys(o).sort(), ['id', 'type', 'x']);

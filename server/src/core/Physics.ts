@@ -6,23 +6,24 @@
  *
  *   - Grounded + JumpShort → hop:   airborne for `shortJumpTicks` ticks.
  *   - Grounded + JumpLong  → float: airborne for `longJumpTicks` ticks.
- *   - While airborne, input is IGNORED — the committed jump plays out fully.
- *   - After landing you must RELEASE (send Idle / non-jump) before jumping
- *     again, so a held key floats ONCE rather than auto-bouncing.
+ *   - While airborne, a JumpLong may EXTEND a short hop into a long float once
+ *     (this is the human "hold to float longer"); other input is ignored and
+ *     the committed jump plays out fully.
+ *   - A jump only STARTS from the ground. Re-jumping needs a fresh jump action,
+ *     NOT a held one: the session edge-triggers jumps (it applies a jump once
+ *     and does not replay it), so a held key / repeated agent action can't make
+ *     the player hover invincibly, yet each deliberate jump ALWAYS fires — even
+ *     for a latency-limited agent that never sends Idle between obstacles.
  *
  * Why multi-tick jumps matter (playability + agents):
  *   An obstacle occupies the player's column for exactly one tick, so an
  *   N-tick jump yields an N-tick window in which the jump may be STARTED and
- *   still clear the obstacle. That window is what lets a human — and, crucially,
- *   an AI agent reacting to snapshots under latency — clear obstacles WITHOUT
+ *   still clear the obstacle. That window lets a human — and, crucially, an AI
+ *   agent reacting to snapshots under latency — clear obstacles WITHOUT
  *   frame-perfect timing. One action = one safe jump.
  *
- * Serves every actor identically:
- *   - Human: client maps a quick tap → JumpShort, a longer hold → JumpLong.
- *   - Agent: emits JumpShort / JumpLong directly; one action = one full jump.
- *
  * State: `airborneTicks` = airborne ticks REMAINING after the current one.
- *        `awaitingRelease` = a jump is in progress / not yet released.
+ *        `jumpKind` = which jump is currently in progress (for the extend rule).
  */
 
 import type { Action } from '@dinoz/protocol';
@@ -43,29 +44,36 @@ export function applyJump(
   shortJumpTicks: number,
   longJumpTicks: number,
 ): void {
+  const short = Math.max(1, shortJumpTicks);
+  const long = Math.max(short, longJumpTicks);
   const pressed = isJumpPressed(action);
+  const isLong = action.action === 'JumpLong';
 
-  // Airborne: play out the committed jump; ignore all input.
+  // Airborne: play out the committed jump. A JumpLong can extend a short hop
+  // into a long float once (human "hold to float"); everything else is ignored.
   if (player.airborneTicks > 0) {
+    if (isLong && player.jumpKind === 'short') {
+      player.jumpKind = 'long';
+      const elapsed = short - player.airborneTicks; // ticks already spent
+      player.airborneTicks = Math.max(player.airborneTicks, long - elapsed);
+    }
     player.airborneTicks -= 1;
     player.y = 1;
     return;
   }
 
-  // Grounded and a fresh (post-release) jump press: start a jump.
-  if (pressed && !player.awaitingRelease) {
-    const total = action.action === 'JumpLong'
-      ? Math.max(1, longJumpTicks)
-      : Math.max(1, shortJumpTicks);
+  // Grounded + a jump action: start a jump. (The session guarantees this action
+  // is a fresh edge, not a replay, so holding can't auto-bounce.)
+  if (pressed) {
+    player.jumpKind = isLong ? 'long' : 'short';
+    player.airborneTicks = (isLong ? long : short) - 1; // remaining AFTER this tick
     player.y = 1;
-    player.airborneTicks = total - 1; // ticks remaining AFTER this one
-    player.awaitingRelease = true;
     return;
   }
 
-  // On the ground and not starting a jump: land / stay down.
+  // Grounded, no jump: stay down.
   player.y = 0;
-  if (!pressed) player.awaitingRelease = false; // released → may jump again
+  player.jumpKind = 'none';
 }
 
 /** Move every obstacle one unit to the left. The dino never moves. */

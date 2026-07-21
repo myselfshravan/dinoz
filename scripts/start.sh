@@ -58,7 +58,13 @@ client_pid=$!
 if [[ -n "${GROQ_API_KEY:-}" ]]; then
   echo "GROQ_API_KEY loaded — starting the LLM agent on its own 'llm' session."
   echo "In the browser, click 🧠 LLM to watch it play (prompt/response shown live)."
-  DINOZ_WS_URL=ws://127.0.0.1:3100/ws DINOZ_SESSION_ID=llm npm -w @dinoz/agent-llm start &
+  # Wait for the server to accept connections before launching the agent, else
+  # it races the server boot and exits on ECONNREFUSED.
+  for _ in {1..40}; do
+    if lsof -tiTCP:3100 -sTCP:LISTEN >/dev/null 2>&1; then break; fi
+    sleep 0.25
+  done
+  DINOZ_DEBUG="${DINOZ_DEBUG:-1}" DINOZ_WS_URL=ws://127.0.0.1:3100/ws DINOZ_SESSION_ID=llm npm -w @dinoz/agent-llm start &
   agent_pid=$!
 else
   echo "GROQ_API_KEY is not set; starting human client only."

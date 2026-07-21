@@ -24,8 +24,15 @@ export interface SubmitOptions {
 export interface GameSessionOptions {
   readonly seed?: number;
   readonly config?: Config;
-  /** Start ticking immediately (default true). Tests pass false to step() by hand. */
+  /** Start ticking immediately in the constructor (default true). */
   readonly autoStart?: boolean;
+  /**
+   * Whether attach()/detach() drive the game lifecycle (start a fresh game when
+   * a driver joins). Defaults to `autoStart`. The SessionManager sets this true
+   * while keeping autoStart false, so a session waits idle for its first driver
+   * but then plays. Tests leave both false and call step() by hand.
+   */
+  readonly manageLifecycle?: boolean;
   readonly debug?: boolean;
 }
 
@@ -44,8 +51,16 @@ export class GameSession {
   private readonly drivers = new Set<SessionConnection>();
   private readonly tickRateHz: number;
   private readonly baseSeed: number;
+  /** When false (tests), attach()/detach() won't auto-start/stop the tick loop. */
+  private readonly autoManage: boolean;
   private gameIndex = 0;
-  private latestAction: Action = { action: 'Idle' };
+  /**
+   * The action to apply on the NEXT tick. Jumps are edge-triggered: a received
+   * action is applied once, then this reverts to Idle. So a held key or a
+   * repeated agent action can't make the player hover — but every deliberate
+   * jump fires. (The engine still ignores input while airborne.)
+   */
+  private pendingAction: Action = { action: 'Idle' };
   private timer: ReturnType<typeof setInterval> | undefined;
   private readonly debug: boolean;
 
@@ -55,8 +70,10 @@ export class GameSession {
     this.baseSeed = options.seed ?? 1;
     this.engine = new GameEngine(this.config, this.baseSeed);
     this.tickRateHz = this.config.tickRateHz;
+    const autoStart = options.autoStart ?? true;
+    this.autoManage = options.manageLifecycle ?? autoStart;
     this.debug = options.debug ?? process.env.DINOZ_DEBUG === '1';
-    if (options.autoStart ?? true) this.start();
+    if (autoStart) this.start();
   }
 
   attach(connection: SessionConnection, options: AttachOptions = {}): void {
@@ -67,7 +84,8 @@ export class GameSession {
 
     // A driver joining a finished/idle game starts a fresh one so they always
     // arrive to a live game (this is also how "R to restart" reconnect works).
-    if (options.spectator !== true && (this.engine.isGameOver || this.timer === undefined)) {
+    // Skipped in manual/test mode so unit tests never spawn a live interval.
+    if (this.autoManage && options.spectator !== true && (this.engine.isGameOver || this.timer === undefined)) {
       this.restart();
     } else {
       this.send(connection, { type: 'snapshot', snapshot: this.engine.getSnapshot() });
@@ -80,7 +98,7 @@ export class GameSession {
   }
 
   onAction(action: Action, options: SubmitOptions = {}): void {
-    this.latestAction = action;
+    this.pendingAction = action;
     this.log('action-received', { action: action.action, clientTimestamp: action.clientTimestamp });
 
     // Relay the driving actor's action + opaque meta to spectators so they can
@@ -102,11 +120,14 @@ export class GameSession {
 
   /** Advance one tick synchronously. Exposed for deterministic integration tests. */
   step(): Snapshot {
-    // Re-submit the latest action every tick. A slow client never blocks this loop.
-    this.engine.onInput(this.latestAction);
+    // Apply the pending action once (edge-triggered), then rest at Idle so a
+    // stale action never re-fires. A slow client never blocks this loop.
+    const applied = this.pendingAction;
+    this.engine.onInput(applied);
+    this.pendingAction = { action: 'Idle' };
     this.engine.tick();
     const snapshot = this.engine.getSnapshot();
-    this.log('tick', { appliedAction: this.latestAction.action, tick: snapshot.tick, playerY: snapshot.player.y, score: snapshot.score });
+    this.log('tick', { appliedAction: applied.action, tick: snapshot.tick, playerY: snapshot.player.y, score: snapshot.score });
     this.broadcast(snapshot.gameOver ? { type: 'gameover', snapshot } : { type: 'snapshot', snapshot });
     if (snapshot.gameOver) this.stop();
     return snapshot;
@@ -115,7 +136,7 @@ export class GameSession {
   /** Reset to a fresh game and start ticking immediately. */
   restart(): void {
     this.gameIndex += 1;
-    this.latestAction = { action: 'Idle' };
+    this.pendingAction = { action: 'Idle' };
     // Vary the seed each game so runs differ, but stay reproducible from baseSeed.
     this.engine.reset(this.baseSeed + this.gameIndex);
     this.broadcast({ type: 'snapshot', snapshot: this.engine.getSnapshot() });

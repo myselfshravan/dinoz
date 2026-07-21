@@ -20,16 +20,17 @@ export interface DecisionTrace {
 
 /** The system prompt. Describes the CURRENT, simplified mechanics (no birds). */
 export const SYSTEM_PROMPT = [
-  'You control a Chrome-Dino-style grid runner.',
-  'The player is fixed at x=4. Obstacles (cacti, on the ground) move left by 1 each tick.',
-  'You LOSE if an obstacle reaches x=4 while the player is on the ground (y=0).',
-  'Actions:',
-  '- "Idle": stay on the ground.',
-  '- "JumpShort": a short hop that clears a single obstacle.',
-  '- "JumpLong": a longer float that clears a 2-wide obstacle group.',
-  'Jump a little BEFORE the nearest obstacle reaches you (roughly when it is 1-3 cells away).',
-  'If two obstacles are adjacent, use JumpLong. Otherwise prefer Idle until a jump is needed.',
-  'Reply with EXACTLY one word: Idle, JumpShort, or JumpLong.',
+  'You are the controller for a Chrome-Dino-style runner. Decide ONE action per turn.',
+  'The player stays at x=4. Cacti move toward it: their distance shrinks by 1 each turn.',
+  'The input gives you `nearestDistance` = cells between the player and the closest cactus',
+  '(so nearestDistance=1 means it hits NEXT turn). `groupAhead` is true if that cactus is 2 wide.',
+  'RULES — follow exactly:',
+  '- If nearestDistance is between 1 and 8 (inclusive): reply "JumpLong".',
+  '  ("JumpLong" floats long enough to safely clear the cactus from this range,',
+  '   even accounting for your own reaction delay.)',
+  '- Otherwise (nearestDistance is null, or 9+): reply "Idle".',
+  'Jump EARLY rather than late — a late jump loses instantly.',
+  'Reply with EXACTLY one word and nothing else: Idle, JumpShort, or JumpLong.',
 ].join(' ');
 
 /** Extract a valid action from free-form model text; defaults to Idle. */
@@ -39,28 +40,55 @@ export function actionFromModelText(text: string): Action {
   return { action: value !== undefined && VALID_ACTIONS.has(value as Action['action']) ? (value as Action['action']) : 'Idle' };
 }
 
-/** Compact, model-friendly view of the snapshot (only what matters to decide). */
+const PLAYER_X = 4;
+
+/**
+ * Compact, model-friendly view of the snapshot. We pre-compute the two facts the
+ * policy actually needs — `nearestDistance` and `groupAhead` — so the model does
+ * simple rule-following rather than error-prone geometry. Raw obstacle xs are
+ * included for context/observability.
+ */
 export function buildUserPrompt(snapshot: Snapshot): string {
-  const obstacles = snapshot.obstacles
-    .filter((o) => o.x >= 0)
-    .sort((a, b) => a.x - b.x)
-    .map((o) => o.x);
+  const xs = snapshot.obstacles
+    .map((o) => o.x)
+    .filter((x) => x >= PLAYER_X)
+    .sort((a, b) => a - b);
+
+  const nearestX = xs[0];
+  const nearestDistance = nearestX === undefined ? null : nearestX - PLAYER_X;
+  const groupAhead = nearestX !== undefined && xs.includes(nearestX + 1);
+
   return JSON.stringify({
-    playerX: 4,
     playerY: snapshot.player.y,
-    obstacleXs: obstacles,
+    nearestDistance,
+    groupAhead,
+    obstacleXs: xs,
     score: snapshot.score,
   });
 }
 
 export class GroqPolicy implements Policy {
   readonly name = 'llm';
+  private readonly debug = process.env.DINOZ_DEBUG === '1';
 
   constructor(
     private readonly apiKey: string,
     private readonly model = process.env.GROQ_MODEL ?? 'llama-3.3-70b-versatile',
     private readonly timeoutMs = 5_000,
   ) {}
+
+  /**
+   * Token budget for the reply. Reasoning models (e.g. gpt-oss) spend tokens on
+   * hidden reasoning BEFORE the visible answer, so a tiny budget yields an empty
+   * `content`. 512 leaves room to finish reasoning and still emit the one-word
+   * action. `reasoning_effort: low` keeps that overhead (and latency) small.
+   */
+  private readonly maxTokens = 512;
+
+  /** Only reasoning models (gpt-oss, o-series-style) accept `reasoning_effort`. */
+  private supportsReasoningEffort(): boolean {
+    return /gpt-oss|reason/i.test(this.model);
+  }
 
   async decide(snapshot: Snapshot): Promise<Action> {
     return (await this.decideWithTrace(snapshot)).action;
@@ -70,29 +98,46 @@ export class GroqPolicy implements Policy {
   async decideWithTrace(snapshot: Snapshot): Promise<DecisionTrace> {
     const userPrompt = buildUserPrompt(snapshot);
     const startedAt = performance.now();
+    const requestPayload = {
+      model: this.model,
+      temperature: 0,
+      max_tokens: this.maxTokens,
+      // `reasoning_effort` is ONLY valid for reasoning models (e.g. gpt-oss);
+      // plain models (llama-*) reject it with a 400. Send it only when relevant.
+      ...(this.supportsReasoningEffort() ? { reasoning_effort: 'low' } : {}),
+      messages: [
+        { role: 'system', content: SYSTEM_PROMPT },
+        { role: 'user', content: userPrompt },
+      ],
+    };
+    this.log('groq-request-payload', requestPayload);
 
     const response = await fetch(GROQ_CHAT_COMPLETIONS_URL, {
       method: 'POST',
       headers: { authorization: `Bearer ${this.apiKey}`, 'content-type': 'application/json' },
-      body: JSON.stringify({
-        model: this.model,
-        temperature: 0,
-        max_tokens: 8,
-        messages: [
-          { role: 'system', content: SYSTEM_PROMPT },
-          { role: 'user', content: userPrompt },
-        ],
-      }),
+      body: JSON.stringify(requestPayload),
       signal: AbortSignal.timeout(this.timeoutMs),
     });
 
-    if (!response.ok) {
-      throw new Error(`Groq request failed (${response.status}).`);
+    const responseText = await response.text();
+    this.log('groq-response-text', { status: response.status, ok: response.ok, body: responseText });
+    let payload: {
+      choices?: Array<{ message?: { content?: unknown; reasoning?: unknown } }>;
+    };
+    try {
+      payload = JSON.parse(responseText) as typeof payload;
+    } catch {
+      payload = {};
     }
+    this.log('groq-response-payload', { status: response.status, ok: response.ok, body: payload, rawBody: responseText });
 
-    const payload = (await response.json()) as { choices?: Array<{ message?: { content?: unknown } }> };
-    const content = payload.choices?.[0]?.message?.content;
-    const rawResponse = typeof content === 'string' ? content : '';
+    if (!response.ok) throw new Error(`Groq request failed (${response.status}).`);
+    const message = payload.choices?.[0]?.message;
+    const content = typeof message?.content === 'string' ? message.content : '';
+    // Reasoning models may leave `content` empty and put text in `reasoning`;
+    // fall back to it so we can still extract the intended action.
+    const reasoning = typeof message?.reasoning === 'string' ? message.reasoning : '';
+    const rawResponse = content.length > 0 ? content : reasoning;
     const latencyMs = Math.round(performance.now() - startedAt);
 
     return {
@@ -103,5 +148,10 @@ export class GroqPolicy implements Policy {
       model: this.model,
       latencyMs,
     };
+  }
+
+  /** Logs request/response bodies only; authorization headers are never logged. */
+  private log(event: string, payload: unknown): void {
+    if (this.debug) console.debug(`[dinoz/llm] ${event}`, payload);
   }
 }

@@ -13,23 +13,48 @@ import { GroqPolicy } from './GroqPolicy.ts';
  * exactly what the model was asked and how it answered.
  */
 export class LlmAgent {
-  private readonly socket: WebSocket;
+  private socket: WebSocket | undefined;
   private readonly policy: GroqPolicy;
+  private readonly url: string;
   private readonly sessionId: string | undefined;
   private pendingSnapshot: Snapshot | undefined;
   private deciding = false;
+  private connectAttempts = 0;
+  private intentionalClose = false;
+  private readonly maxConnectAttempts = 40; // ~20s of retries covers server boot
 
   constructor(apiKey: string, url = process.env.DINOZ_WS_URL ?? 'ws://127.0.0.1:3100/ws', sessionId = process.env.DINOZ_SESSION_ID) {
     this.policy = new GroqPolicy(apiKey);
+    this.url = url;
     this.sessionId = sessionId;
-    this.socket = new WebSocket(url);
-    this.socket.on('open', () => {
-      console.log(`[dinoz/llm] connected to ${url} (session=${sessionId ?? 'auto'})`);
+    this.connect();
+  }
+
+  /** (Re)open the socket, retrying while the server is still coming up. */
+  private connect(): void {
+    const socket = new WebSocket(this.url);
+    this.socket = socket;
+    socket.on('open', () => {
+      this.connectAttempts = 0;
+      console.log(`[dinoz/llm] connected to ${this.url} (session=${this.sessionId ?? 'auto'})`);
       this.join();
     });
-    this.socket.on('message', (data) => this.onMessage(data.toString()));
-    this.socket.on('error', (error) => console.error(`[dinoz/llm] socket error: ${error.message}`));
-    this.socket.on('close', () => console.log('[dinoz/llm] disconnected'));
+    socket.on('message', (data) => this.onMessage(data.toString()));
+    socket.on('error', (error) => console.error(`[dinoz/llm] socket error: ${error.message}`));
+    socket.on('close', () => {
+      // A close we asked for (game over) is final — no auto-restart.
+      if (this.intentionalClose) {
+        console.log('[dinoz/llm] disconnected');
+        return;
+      }
+      // Otherwise retry a bounded number of times (handles the server-boot race).
+      if (this.connectAttempts < this.maxConnectAttempts) {
+        this.connectAttempts += 1;
+        setTimeout(() => this.connect(), 500);
+      } else {
+        console.log('[dinoz/llm] could not connect (giving up)');
+      }
+    });
   }
 
   private join(): void {
@@ -46,7 +71,8 @@ export class LlmAgent {
     if (message.type === 'snapshot') this.enqueue(message.snapshot);
     if (message.type === 'gameover') {
       console.log(`[dinoz/llm] game over — final score ${message.snapshot.score}`);
-      this.socket.close();
+      this.intentionalClose = true;
+      this.socket?.close();
     }
     if (message.type === 'error') console.error(`[dinoz/llm] server error: ${message.message}`);
   }
@@ -93,6 +119,6 @@ export class LlmAgent {
   }
 
   private send(message: unknown): void {
-    if (this.socket.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message));
+    if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message));
   }
 }

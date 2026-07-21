@@ -43,7 +43,7 @@ export class GameEngine {
   private static initialWorld(): WorldState {
     return {
       tick: 0,
-      player: { y: 0, airborneTicks: 0, awaitingRelease: false },
+      player: { y: 0, airborneTicks: 0, jumpKind: 'none' },
       obstacles: [],
       score: 0,
       gameOver: false,
