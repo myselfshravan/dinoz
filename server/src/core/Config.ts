@@ -44,7 +44,9 @@ export const DEFAULT_CONFIG: Config = {
   minGroupSize: 2,
   maxGroupSize: 3,
 
-  birdChance: 0.2,
+  birdChance: 0,
 
+  // 15 Hz keeps the server-authoritative input delay below one 67 ms tick while
+  // preserving the spawn and movement pacing this environment was tuned for.
   tickRateHz: 15,
 };
