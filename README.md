@@ -26,17 +26,24 @@ TypeScript monorepo (npm workspaces): `protocol/`, `server/`, `client/`,
 **Watch an LLM out-run the dino at full speed** — it plans ahead, plays at the
 same tick rate a human does, and streams its reasoning live *(click to watch)*:
 
-<p align="center">
-  <a href="https://youtu.be/77NGUSj_GAE" target="_blank" rel="noopener">
-    <img src="https://img.youtube.com/vi/77NGUSj_GAE/maxresdefault.jpg"
-         alt="Dinoz v2 — an LLM out-runs the dino at full speed (click to watch)" width="600" />
-  </a>
-</p>
-
-<p align="center"><sub>
-▶ <b>v2</b> (above) — <a href="https://youtu.be/77NGUSj_GAE">the LLM plans ahead &amp; out-runs the dino</a>
-&nbsp;·&nbsp; <b>v1</b> — <a href="https://youtu.be/ctT2hxYgH44">the first build, an LLM plays</a>
-</sub></p>
+<table align="center">
+  <tr>
+    <td align="center" width="50%">
+      <a href="https://youtu.be/77NGUSj_GAE" target="_blank" rel="noopener">
+        <img src="https://img.youtube.com/vi/77NGUSj_GAE/maxresdefault.jpg" width="410"
+             alt="Dinoz v2 — an LLM out-runs the dino at full speed (click to watch)" />
+      </a>
+      <br /><b>▶ v2</b> — the LLM plans ahead &amp; <b>out-runs the dino</b> <i>(full speed)</i>
+    </td>
+    <td align="center" width="50%">
+      <a href="https://youtu.be/ctT2hxYgH44" target="_blank" rel="noopener">
+        <img src="https://img.youtube.com/vi/ctT2hxYgH44/maxresdefault.jpg" width="410"
+             alt="Dinoz v1 — the first build, an LLM plays (click to watch)" />
+      </a>
+      <br /><b>▶ v1</b> — the first build, <i>an LLM plays</i>
+    </td>
+  </tr>
+</table>
 
 Inside the browser: the classic Chrome-dino sprites and a live performance HUD…
 
