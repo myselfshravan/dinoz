@@ -3,6 +3,10 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./policy": "./src/HeuristicPolicy.ts"
+  },
   "scripts": {
     "start": "tsx src/index.ts",
     "test": "tsx --test"

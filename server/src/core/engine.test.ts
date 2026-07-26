@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import { GameEngine } from './GameEngine.ts';
 import { DEFAULT_CONFIG } from './Config.ts';
+import { spawnGapRange } from './ObstacleSpawner.ts';
 import { createRng } from './rng.ts';
 import type { Action, Snapshot } from '@dinoz/protocol';
 
@@ -234,6 +235,60 @@ test('groups are never wider than a long jump can clear', () => {
     if (engine.isGameOver) break;
   }
   assert.ok(maxRun <= config.shortJumpTicks, `group width ${maxRun} must be clearable`);
+});
+
+test('difficulty ramp: spawn-gap window shrinks with score but never below the floor', () => {
+  const c = DEFAULT_CONFIG;
+  const [min0, max0] = spawnGapRange(c, 0);
+  assert.deepEqual([min0, max0], [c.minSpawnGap, c.maxSpawnGap], 'level 0 = base window');
+
+  // Monotonic non-increasing as score climbs.
+  let [prevMin, prevMax] = [min0, max0];
+  for (let score = 0; score <= 120; score += c.rampScorePerLevel) {
+    const [min, max] = spawnGapRange(c, score);
+    assert.ok(min <= prevMin && max <= prevMax, `window must not widen at score ${score}`);
+    assert.ok(min >= c.minGapFloor, `min ${min} must respect floor at score ${score}`);
+    assert.ok(max >= min, `max ${max} must be >= min ${min} at score ${score}`);
+    [prevMin, prevMax] = [min, max];
+  }
+
+  // Deep into the run everything clamps to the floor.
+  const [minHi, maxHi] = spawnGapRange(c, 1000);
+  assert.deepEqual([minHi, maxHi], [c.minGapFloor, c.minGapFloor], 'saturates at the floor');
+});
+
+test('difficulty ramp: obstacles get denser over a long survived run', () => {
+  // Count spawns in an early window vs a late window; the ramp must produce more.
+  const engine = new GameEngine(undefined, 1234);
+  let earlySpawns = 0;
+  let lateSpawns = 0;
+  let maxId = 0;
+  for (let i = 0; i < 2000 && !engine.isGameOver; i++) {
+    engine.onInput(survive(engine.getSnapshot()));
+    engine.tick();
+    const snap = engine.getSnapshot();
+    // New spawns = obstacles whose id we haven't seen (ids are monotonic).
+    const topId = snap.obstacles.reduce((m, o) => Math.max(m, o.id), maxId);
+    const spawnedThisTick = topId - maxId;
+    maxId = topId;
+    if (i < 500) earlySpawns += spawnedThisTick;
+    if (i >= 1500) lateSpawns += spawnedThisTick;
+  }
+  assert.equal(engine.isGameOver, false, 'survival policy must clear the whole ramped run');
+  assert.ok(engine.getSnapshot().score > 40, 'a 2000-tick run should climb deep into the ramp');
+  assert.ok(lateSpawns > earlySpawns, `late window (${lateSpawns}) should out-spawn early (${earlySpawns})`);
+});
+
+test('difficulty ramp: survival holds at maximum density across seeds', () => {
+  for (const seed of [1, 2, 7, 42, 99, 777]) {
+    const engine = new GameEngine(undefined, seed);
+    for (let i = 0; i < 2500 && !engine.isGameOver; i++) {
+      engine.onInput(survive(engine.getSnapshot()));
+      engine.tick();
+    }
+    assert.equal(engine.isGameOver, false, `survive policy must not die under the ramp (seed ${seed})`);
+    assert.ok(engine.getSnapshot().score > 40, `seed ${seed} should reach high difficulty`);
+  }
 });
 
 test('rng is deterministic and bounded', () => {

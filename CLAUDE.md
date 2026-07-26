@@ -26,6 +26,8 @@ npm run dev:server                # server alone, watch mode (tsx watch)
 npm run dev:client                # client alone (vite)
 npm run agent:heuristic           # run reference bot against a running server
 npm run agent:llm                 # run LLM agent against a running server
+npm run bench                     # headless benchmark, deterministic mock planner (no network)
+BENCH_GROQ=1 npm run bench        # benchmark the REAL model (needs GROQ_API_KEY; real-time)
 ```
 
 **Run a single test file** (each workspace's `test` script is `tsx --test`, so
@@ -54,14 +56,18 @@ client/           dumb browser client: transport + presentation only (Vite; no g
 agents/
   sdk/            Policy · AgentPlayer (replay-until-new) · AgentClient
   heuristic/      reference obstacle-avoider (proves playability headlessly)
-  llm/            LlmAgent + GroqPolicy (prompt/response trace shipped as opaque meta)
+  llm/            LlmAgent (slow planner + fast executor) + GroqPolicy (structured
+                  JSON plan) + Schedule (tick→action executor; typed LlmDecisionMeta)
+  bench/          headless benchmark harness over the real engine (survival/latency/
+                  coverage stats); imports @dinoz/server/core + @dinoz/agent-llm/*
   rl/             stub for a future training harness
 ```
 
 Everything depends on `@dinoz/protocol`; nothing depends on the server core
-except tests. Agents depend on `@dinoz/agent-sdk`, never on the server. The
-protocol is the seam that lets a future agent in another language re-implement
-these JSON shapes with zero engine changes.
+except tests and the bench. Agents depend on `@dinoz/agent-sdk`, never on the
+server (the bench is the one workspace that imports `@dinoz/server/core`, purely
+for headless measurement). The protocol is the seam that lets a future agent in
+another language re-implement these JSON shapes with zero engine changes.
 
 ## Invariants that must not be broken
 
@@ -122,30 +128,63 @@ interpolates for smooth rendering only). Dino is 1×1 at fixed `x = 4`,
 `shortJumpTicks` airborne, `JumpLong` = `longJumpTicks`; while airborne input is
 ignored except a one-time short→long extend. +1 score when an obstacle fully
 passes the player; game over when an obstacle cell sits at `x = 4` with matching
-`y`. All tunable constants live in `server/src/core/Config.ts` (`DEFAULT_CONFIG`)
-— difficulty balancing only ever touches that file.
+`y`. Obstacles are **ground-only** (a single `'cactus'` type — no birds/duck).
+A deterministic **difficulty ramp** tightens the spawn-gap window as the score
+rises (obstacle *density* increases; speed stays 1 cell/tick, so the grid,
+collision, and agent reaction budget are untouched) down to `minGapFloor` — a
+floor proven to keep the game clearable. All tunable constants (including the
+ramp knobs) live in `server/src/core/Config.ts` (`DEFAULT_CONFIG`) — difficulty
+balancing only ever touches that file; the ramp math is a pure function
+(`spawnGapRange`) of the score.
 
-## The LLM agent
+## The LLM agent (slow planner + fast executor)
 
 An independent process (`agents/llm`) that connects over the same WebSocket as
-the browser with `role: "agent"`. `GroqPolicy` pre-computes `nearestDistance`
-and `groupAhead` so the model does rule-following, not geometry. The action is
-extracted with a strict `\b(Idle|JumpShort|JumpLong)\b` match and defaults to
-`Idle` on any malformed reply (never crashes). Because model calls are slower
-than a human tick, `llm` mode runs the session at `DINOZ_LLM_TICK_HZ` (default 5)
-instead of the default 10 Hz. See `README.md` for the exact request/response
-payloads.
+the browser with `role: "agent"`. The model is too slow (~150 ms) to react per
+tick, so it is a **planner**, not a per-tick reflex:
+
+- `GroqPolicy.planWithTrace()` sends the visible obstacle field (each with its
+  exact `arrivesAtTick`) and gets back a **structured JSON plan** via Groq's
+  `response_format` JSON mode — `{ plan: [{forObstacleId, action, atTick}],
+  reason, confidence, risk }`. `parsePlanResponse` validates it and **clamps every
+  `atTick` into the feasible window** so a hallucinated tick can't break timing;
+  malformed replies degrade to an empty plan (never a crash). Tokens/latency are
+  captured into a typed `LlmDecisionMeta`.
+- `Schedule` (a tiny pure module) holds the plan as a `tick → action` map;
+  `decideExecutorAction` fires it each tick. Because control is scheduled in
+  tick-space, **inference latency is absorbed by lookahead** — the agent re-plans
+  only when a new obstacle appears (~1 call/obstacle), and a `survive`-equivalent
+  safety-governor (jump when a cactus is 1 cell away, matching the unit-tested
+  policy) covers any late/absent plan. `LlmAgent` glues these; the bench reuses
+  the same `Schedule`/`decideExecutorAction` for identical headless control.
+
+Because planning decouples control from latency, **`llm` mode runs at the full
+human rate (10 Hz)** by default — `DINOZ_LLM_TICK_HZ` only overrides it. The
+server never reads `meta`; it relays the typed trace to the spectating browser,
+which renders the plan timeline + performance HUD. See `README.md` for payloads.
 
 ## Environment
 
 `.env` (auto-loaded by `scripts/start.sh`; git-ignored):
 
 ```bash
-GROQ_API_KEY=…                    # required only for DINOZ_MODE=llm
+GROQ_API_KEY=…                    # required only for DINOZ_MODE=llm (and BENCH_GROQ=1)
 GROQ_MODEL=llama-3.3-70b-versatile
 DINOZ_MODE=human|llm
 ```
 
-Runtime knobs: `PORT` (default 3100), `DINOZ_LLM_TICK_HZ` (default 5),
-`DINOZ_DEBUG=1` (verbose per-tick and per-decision logs; auth headers are never
-logged). The client's Vite dev server proxies `/ws` → `ws://127.0.0.1:3100`.
+Runtime knobs: `PORT` (default 3100), `DINOZ_LLM_TICK_HZ` (defaults to the human
+rate now that planning absorbs latency), `DINOZ_DEBUG=1` (verbose per-decision
+logs; auth headers are never logged). Bench knobs: `BENCH_POLICY=mock|heuristic|
+groq`, `BENCH_GAMES`, `BENCH_MAXTICKS`, `BENCH_GROQ=1`. The client's Vite dev
+server proxies `/ws` → `ws://127.0.0.1:3100`.
+
+## Client rendering notes
+
+The browser is still presentation-only. It draws the classic Chrome t-rex sprite
+sheet (`client/public/assets/trex/`, BSD-licensed) with a **procedural fallback**
+if the sheet fails to load — so "delete the renderer, the game still runs" holds.
+The engine's `y` is binary (0/1); the renderer synthesizes the jump **height**
+(a taller peak for a long jump) purely for presentation — it never affects the
+simulation. The plan timeline + performance HUD are driven entirely by the
+relayed `peerAction` meta stream (`LlmDecisionMeta`); no server change needed.

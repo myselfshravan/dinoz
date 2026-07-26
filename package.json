@@ -11,6 +11,7 @@
     "agents/sdk",
     "agents/heuristic",
     "agents/llm",
+    "agents/bench",
     "agents/rl"
   ],
   "scripts": {
@@ -19,7 +20,9 @@
     "dev:server": "npm -w server run dev",
     "dev:client": "npm -w client run dev",
     "agent:heuristic": "npm -w @dinoz/agent-heuristic start",
-    "agent:llm": "npm -w @dinoz/agent-llm start"
+    "agent:llm": "npm -w @dinoz/agent-llm start",
+    "bench": "npm -w @dinoz/agent-bench start",
+    "bench:groq": "BENCH_GROQ=1 npm -w @dinoz/agent-bench start"
   },
   "engines": {
     "node": ">=20"

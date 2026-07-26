@@ -20,6 +20,21 @@ import type { Obstacle, WorldState } from './types.ts';
 
 const GROUND_OBSTACLE: ObstacleType = 'cactus';
 
+/**
+ * The spawn-gap window for a given score — pure and deterministic, so it is
+ * directly unit-testable and identical on every replay of the same run. The
+ * window shrinks with the difficulty level (obstacles get denser), clamped to
+ * `minGapFloor`; `max` can never fall below `min`, so `rng.int(min, max)` is
+ * always valid even once both ends hit the floor.
+ */
+export function spawnGapRange(config: Config, score: number): [min: number, max: number] {
+  const level = Math.floor(Math.max(0, score) / config.rampScorePerLevel);
+  const shrink = level * config.gapShrinkPerLevel;
+  const min = Math.max(config.minGapFloor, config.minSpawnGap - shrink);
+  const max = Math.max(min, config.maxSpawnGap - shrink);
+  return [min, max];
+}
+
 export class ObstacleSpawner {
   private ticksUntilNextSpawn: number;
 
@@ -45,7 +60,11 @@ export class ObstacleSpawner {
       world.obstacles.push(this.makeCell(world, this.config.spawnX + i));
     }
 
-    this.ticksUntilNextSpawn = this.rng.int(this.config.minSpawnGap, this.config.maxSpawnGap);
+    // Reseed the countdown from the score-driven window: denser as the run goes
+    // on. Deterministic — score is deterministic and one rng draw is consumed
+    // regardless, so identical seed + actions still yields identical spawns.
+    const [minGap, maxGap] = spawnGapRange(this.config, world.score);
+    this.ticksUntilNextSpawn = this.rng.int(minGap, maxGap);
   }
 
   /**

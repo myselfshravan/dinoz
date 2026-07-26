@@ -6,7 +6,8 @@
   "main": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
-    "./policy": "./src/GroqPolicy.ts"
+    "./policy": "./src/GroqPolicy.ts",
+    "./schedule": "./src/Schedule.ts"
   },
   "scripts": {
     "start": "tsx src/index.ts",

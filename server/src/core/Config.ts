@@ -34,6 +34,23 @@ export interface Config {
   readonly minSpawnGap: number;
   readonly maxSpawnGap: number;
 
+  /**
+   * Difficulty ramp — obstacle DENSITY rises with score. Obstacle *speed* stays
+   * 1 cell/tick, so the integer grid, collision model, and (crucially) an agent's
+   * per-tick reaction budget are all untouched; only the spawn gap shrinks.
+   *
+   * Every `rampScorePerLevel` points the gap window shrinks by `gapShrinkPerLevel`
+   * ticks, clamped so it never drops below `minGapFloor`. The floor equals a long
+   * jump's airborne window (9): a long-jumping survivor lands and re-arms between
+   * obstacles, and the floor stays above the group-merge threshold. This keeps
+   * survival provable AND robust to a few ticks of planner latency — verified by
+   * sweep: at floor 9 the plan-ahead LLM survives for any jump lead 0..2 and up to
+   * 3 ticks of latency, across seeds (at floor 8 only a perfect lead-0 jump lives).
+   */
+  readonly rampScorePerLevel: number;
+  readonly gapShrinkPerLevel: number;
+  readonly minGapFloor: number;
+
   /** Probability (per spawn event) of producing a group of obstacles instead of one. */
   readonly groupChance: number;
   /** When spawning a group, how many cells wide (right of spawnX) it occupies. */
@@ -57,6 +74,13 @@ export const DEFAULT_CONFIG: Config = {
   // the jump key before the next one (matches real Dino's "tap per obstacle").
   minSpawnGap: 14,
   maxSpawnGap: 26,
+
+  // Ramp: every 5 points, tighten the gap window by 2 ticks, down to a floor of
+  // 9 (= longJumpTicks). At the floor obstacles are ~0.9 s apart (~2.9× denser
+  // than the easy start) yet always clearable. See the Config docstring above.
+  rampScorePerLevel: 5,
+  gapShrinkPerLevel: 2,
+  minGapFloor: 9,
 
   // Occasional 2-wide clusters. Both jump types clear them (shortJumpTicks is
   // comfortably wider than any group), so the game is fair by construction.

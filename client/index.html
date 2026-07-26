@@ -3,122 +3,146 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Dinoz — deterministic runner</title>
+    <title>Dinoz — the AI plays the dino</title>
     <style>
       :root {
-        --bg: #f4f5f7;
-        --panel: #ffffff;
-        --panel-2: #eef1f5;
-        --ink: #1f2430;
-        --muted: #6b7280;
-        --accent: #16a34a;
-        --accent-ink: #ffffff;
-        --accent-2: #2563eb;
-        --warn: #b91c1c;
-        --line: #e3e7ee;
+        --bg: #0e1117;
+        --bg-2: #0a0d12;
+        --panel: #151a22;
+        --panel-2: #1c232e;
+        --ink: #e6e9ef;
+        --muted: #8b93a2;
+        --faint: #5b6473;
+        --accent: #16c060;
+        --accent-ink: #04120a;
+        --accent-2: #4f9dff;
+        --warn: #ff6b6b;
+        --line: #232a35;
         --radius: 14px;
         font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
       }
       * { box-sizing: border-box; }
       body {
-        margin: 0;
-        min-height: 100vh;
-        background: var(--bg);
+        margin: 0; min-height: 100vh;
+        background: radial-gradient(1200px 500px at 50% -10%, #172033 0%, var(--bg) 55%);
         color: var(--ink);
-        display: grid;
-        place-items: start center;
-        padding: 28px 18px 60px;
+        display: grid; place-items: start center;
+        padding: 26px 16px 64px;
       }
-      .wrap { width: min(96vw, 1040px); display: grid; gap: 18px; }
+      .wrap { width: min(96vw, 1080px); display: grid; gap: 16px; }
       header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-      h1 { font-size: 22px; margin: 0; letter-spacing: 0.2px; }
+      h1 { font-size: 22px; margin: 0; letter-spacing: 0.2px; font-weight: 750; }
       h1 .dot { color: var(--accent); }
       .sub { color: var(--muted); font-size: 13px; }
 
-      .stage {
-        background: var(--panel);
-        border: 1px solid var(--line);
-        border-radius: var(--radius);
-        padding: 14px;
-        box-shadow: 0 6px 24px rgba(31, 36, 48, 0.06);
-      }
-      canvas { display: block; width: 100%; height: auto; background: #fbfbf7; border-radius: 10px; border: 1px solid var(--line); }
+      .stage { background: linear-gradient(180deg, var(--panel), var(--bg-2)); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; box-shadow: 0 10px 40px rgba(0,0,0,0.35); }
+      canvas { display: block; width: 100%; height: auto; background: #fafafa; border-radius: 10px; border: 1px solid var(--line); }
 
-      .controls { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-top: 12px; }
+      .controls { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 12px; }
       .seg { display: inline-flex; background: var(--panel-2); border: 1px solid var(--line); border-radius: 999px; padding: 4px; gap: 4px; }
-      .seg button {
-        appearance: none; border: 0; cursor: pointer; color: var(--muted);
-        background: transparent; padding: 8px 16px; border-radius: 999px;
-        font-size: 13px; font-weight: 600; transition: all 0.15s ease;
-      }
+      .seg button { appearance: none; border: 0; cursor: pointer; color: var(--muted); background: transparent; padding: 8px 15px; border-radius: 999px; font-size: 13px; font-weight: 650; transition: all 0.15s ease; }
       .seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
-      .seg button:disabled { opacity: 0.45; cursor: not-allowed; }
+      .pill { font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 5px 11px; background: var(--panel-2); margin-left: auto; }
+      .pill.live { color: var(--accent); border-color: #14432a; background: #0c1f14; }
+      .pill.over { color: var(--warn); border-color: #4a2020; background: #1f0f0f; }
+      .hint { color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+      kbd { background: var(--panel-2); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 6px; padding: 1px 6px; font-size: 11px; }
 
-      .stat { display: flex; gap: 16px; align-items: center; margin-left: auto; }
-      .stat b { font-variant-numeric: tabular-nums; font-size: 20px; }
-      .pill { font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 4px 10px; background: var(--panel-2); }
-      .pill.live { color: var(--accent); border-color: #bbf7d0; background: #f0fdf4; }
-      .pill.over { color: var(--warn); border-color: #fecaca; background: #fef2f2; }
+      /* HUD stat tiles */
+      .hud { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 10px; }
+      .tile { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 11px 13px; display: grid; gap: 3px; }
+      .tile .k { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.6px; color: var(--faint); }
+      .tile .v { font-size: 21px; font-weight: 700; font-variant-numeric: tabular-nums; }
+      .tile .v small { font-size: 12px; color: var(--muted); font-weight: 600; }
+      .tile.accent .v { color: var(--accent); }
+      .tile.dim { opacity: 0.5; }
 
-      .inspector { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; display: grid; gap: 12px; box-shadow: 0 6px 24px rgba(31, 36, 48, 0.06); }
-      .inspector h2 { margin: 0; font-size: 14px; color: var(--accent-2); }
+      /* Inspector */
+      .inspector { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; display: grid; gap: 13px; box-shadow: 0 10px 40px rgba(0,0,0,0.35); }
+      .inspector h2 { margin: 0; font-size: 14px; color: var(--accent-2); display: flex; align-items: center; gap: 8px; }
       .inspector .meta { display: flex; gap: 14px; flex-wrap: wrap; color: var(--muted); font-size: 12px; }
       .inspector .meta code { color: var(--ink); background: var(--panel-2); border-radius: 6px; padding: 1px 6px; }
       .io { display: grid; gap: 6px; }
-      .io .label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.6px; color: var(--muted); }
-      pre {
-        margin: 0; background: #0f172a; border: 1px solid #0b1220; border-radius: 10px;
-        padding: 10px 12px; overflow-x: auto; font-size: 12.5px; line-height: 1.5;
-        font-family: ui-monospace, "SF Mono", Menlo, monospace; color: #e2e8f0; white-space: pre-wrap; word-break: break-word;
-      }
-      pre.answer { color: #34d399; font-weight: 600; }
-      details summary { cursor: pointer; }
-      .hint { color: var(--muted); font-size: 12.5px; line-height: 1.5; }
-      kbd { background: var(--panel-2); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 6px; padding: 1px 6px; font-size: 11px; }
+      .io .label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.6px; color: var(--faint); }
+      pre { margin: 0; background: #0a0e14; border: 1px solid #060a0f; border-radius: 10px; padding: 10px 12px; overflow-x: auto; font-size: 12.5px; line-height: 1.5; font-family: ui-monospace, "SF Mono", Menlo, monospace; color: #cdd6e4; white-space: pre-wrap; word-break: break-word; }
+      pre.answer { color: #48e08a; font-weight: 600; }
+      details summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+
+      /* Plan / decision timeline */
+      .timeline { display: grid; gap: 5px; max-height: 260px; overflow-y: auto; padding-right: 4px; }
+      .row { display: grid; grid-template-columns: 58px 96px 1fr auto; align-items: center; gap: 8px; font-size: 12px; padding: 6px 9px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel-2); font-family: ui-monospace, Menlo, monospace; }
+      .row .tk { color: var(--faint); }
+      .row .act { font-weight: 700; }
+      .row .act.jl { color: var(--accent); }
+      .row .act.js { color: var(--accent-2); }
+      .row .desc { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .row .tag { font-size: 10px; padding: 2px 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+      .row.plan { background: #0c1622; border-color: #17324f; }
+      .row.plan .act { color: var(--accent-2); }
+      .tag.safety { color: var(--warn); border-color: #4a2020; }
+      .tag.plan { color: var(--accent); border-color: #14432a; }
     </style>
   </head>
   <body>
     <div class="wrap">
       <header>
-        <div><h1>Dino<span class="dot">z</span> <span class="sub">· server-authoritative deterministic runner</span></h1></div>
-        <div class="sub">Same protocol for humans &amp; agents — the engine never knows who's playing.</div>
+        <div><h1>Dino<span class="dot">z</span> <span class="sub">· watch an LLM out-run the dino</span></h1></div>
+        <div class="sub">One protocol for humans &amp; AI — the engine never knows who's playing.</div>
       </header>
 
       <div class="stage">
         <canvas id="game" width="900" height="280" aria-label="Dinoz game"></canvas>
         <div class="controls">
-          <div class="seg" role="group" aria-label="Choose player">
+          <div class="seg" role="group" aria-label="Who is playing">
             <button id="ctl-human" aria-pressed="true">🧑 Human</button>
             <button id="ctl-llm" aria-pressed="false">🧠 LLM</button>
           </div>
-          <div class="stat">
-            <span>Score <b id="score">0</b></span>
-            <span id="conn" class="pill">connecting…</span>
-          </div>
+          <span id="conn" class="pill">connecting…</span>
         </div>
         <div class="hint" style="margin-top:10px">
           <kbd>Space</kbd>/<kbd>↑</kbd> jump · hold for a longer float · <kbd>R</kbd> restart
         </div>
       </div>
 
+      <div class="hud" id="hud">
+        <div class="tile accent"><span class="k">Score</span><span class="v" id="hud-score">0</span></div>
+        <div class="tile"><span class="k">Best</span><span class="v" id="hud-best">0</span></div>
+        <div class="tile"><span class="k">Survival</span><span class="v" id="hud-time">0.0<small>s</small></span></div>
+        <div class="tile"><span class="k">Difficulty</span><span class="v" id="hud-level">1</span></div>
+        <div class="tile dim" id="tile-dps"><span class="k">Decisions</span><span class="v" id="hud-dps">—<small>/s</small></span></div>
+        <div class="tile dim" id="tile-latency"><span class="k">Latency p50</span><span class="v" id="hud-latency">—</span></div>
+        <div class="tile dim" id="tile-tokens"><span class="k">Tokens/plan</span><span class="v" id="hud-tokens">—</span></div>
+        <div class="tile dim" id="tile-conf"><span class="k">Confidence</span><span class="v" id="hud-conf">—</span></div>
+        <div class="tile dim" id="tile-cov"><span class="k">Plan coverage</span><span class="v" id="hud-cov">—</span></div>
+        <div class="tile dim" id="tile-lead"><span class="k">Jump lead</span><span class="v" id="hud-lead">—</span></div>
+      </div>
+
       <div class="inspector" id="inspector">
-        <h2>🧠 Model inspector</h2>
+        <h2>🧠 Model inspector <span class="sub" id="insp-source" style="font-weight:500">human (you)</span></h2>
         <div class="meta">
-          <span>playing: <code id="insp-source">human (you)</code></span>
           <span>model: <code id="insp-model">—</code></span>
-          <span>latency: <code id="insp-latency">—</code></span>
+          <span>last plan: <code id="insp-latency">—</code></span>
+          <span>risk: <code id="insp-risk">—</code></span>
           <span>last action: <code id="insp-action">—</code></span>
         </div>
+
         <div class="io">
-          <span class="label">State sent to the model (prompt)</span>
-          <pre id="insp-user">You are playing. Switch to 🧠 LLM to watch the model play — its prompt &amp; response stream here.</pre>
+          <span class="label">Decision timeline — input → timed plan → fired jumps</span>
+          <div class="timeline" id="insp-timeline">
+            <div class="row"><span class="tk">—</span><span class="act">idle</span><span class="desc">Switch to 🧠 LLM to watch the model plan and play.</span><span class="tag">·</span></div>
+          </div>
+        </div>
+
+        <div class="io">
+          <span class="label">State sent to the model (input series)</span>
+          <pre id="insp-user">You are playing. Switch to 🧠 LLM to watch the model — its structured input &amp; plan stream here.</pre>
         </div>
         <div class="io">
-          <span class="label">Model reply (raw)</span>
+          <span class="label">Model reply (structured plan JSON)</span>
           <pre id="insp-raw" class="answer">—</pre>
         </div>
         <details>
-          <summary class="hint">system prompt</summary>
+          <summary>system prompt</summary>
           <pre id="insp-system">—</pre>
         </details>
       </div>

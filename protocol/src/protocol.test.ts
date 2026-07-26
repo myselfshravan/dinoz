@@ -3,11 +3,14 @@ import assert from 'node:assert/strict';
 
 import {
   isAction,
+  isLlmDecisionMeta,
   ACTION_TYPES,
   type Action,
   type Snapshot,
   type ClientMessage,
   type ServerMessage,
+  type ActionPlan,
+  type LlmDecisionMeta,
 } from './index.ts';
 
 test('isAction accepts valid actions and rejects junk', () => {
@@ -44,4 +47,34 @@ test('message envelopes carry the right discriminant', () => {
   assert.equal(s.type, 'snapshot');
   const a: Action = { action: 'Idle' };
   assert.equal(a.action, 'Idle');
+});
+
+test('an ActionPlan binds actions to future ticks', () => {
+  const plan: ActionPlan = {
+    madeAtTick: 10,
+    entries: [
+      { atTick: 22, action: 'JumpLong', forObstacleId: 7, leadTicks: 2 },
+      { atTick: 40, action: 'JumpShort', forObstacleId: 9 },
+    ],
+  };
+  assert.equal(plan.entries[0]?.atTick, 22);
+  assert.equal(plan.entries[0]?.action, 'JumpLong');
+  // Actions are ordered by their target tick.
+  assert.ok((plan.entries[1]?.atTick ?? 0) > (plan.entries[0]?.atTick ?? 0));
+});
+
+test('isLlmDecisionMeta recognizes an llm trace and rejects anything else', () => {
+  const meta: LlmDecisionMeta = {
+    kind: 'llm',
+    plannedAtTick: 10,
+    action: 'JumpLong',
+    confidence: 0.9,
+    risk: 'low',
+  };
+  assert.equal(isLlmDecisionMeta(meta), true);
+  assert.equal(isLlmDecisionMeta({ kind: 'heuristic' }), false);
+  assert.equal(isLlmDecisionMeta({ action: 'Idle' }), false);
+  assert.equal(isLlmDecisionMeta(null), false);
+  assert.equal(isLlmDecisionMeta(undefined), false);
+  assert.equal(isLlmDecisionMeta('llm'), false);
 });

@@ -14,9 +14,13 @@ const port = Number(process.env.PORT ?? 3100);
 //   DINOZ_MODE=llm   → the LLM agent drives; browsers are seated as spectators.
 const mode = process.env.DINOZ_MODE === 'llm' ? 'llm' : 'human';
 
-// One session for everyone. In llm mode it ticks slower so a remote model has
-// time to react (latency-as-difficulty); in human mode it uses the default rate.
-const LLM_TICK_HZ = Number(process.env.DINOZ_LLM_TICK_HZ ?? 5);
+// One session for everyone. The LLM agent PLANS ahead over the visible horizon
+// and a local executor fires that plan tick-by-tick (see agents/llm), so model
+// latency is absorbed as planning slack — the game no longer has to be slowed for
+// the AI. LLM mode therefore runs at the SAME full rate as a human by default
+// (that "AI keeps up at human speed" is the point). `DINOZ_LLM_TICK_HZ` remains
+// an optional override for experimenting with a slower clock.
+const LLM_TICK_HZ = Number(process.env.DINOZ_LLM_TICK_HZ ?? DEFAULT_CONFIG.tickRateHz);
 const config = mode === 'llm' ? { ...DEFAULT_CONFIG, tickRateHz: LLM_TICK_HZ } : DEFAULT_CONFIG;
 
 const sessions = new SessionManager(() => config);

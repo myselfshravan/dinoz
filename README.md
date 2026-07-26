@@ -23,8 +23,23 @@ TypeScript monorepo (npm workspaces): `protocol/`, `server/`, `client/`,
 
 ## Demo
 
-A proper demo of Dinoz — human play, the LLM spectator mode, and the model
-inspector showing live prompt/response:
+An LLM (`llama-3.1-8b-instant`) playing Dinoz at full human speed — the classic
+Chrome-dino sprites, a live performance HUD, and the model's **timed plan** and
+structured input/output streaming into the inspector:
+
+<p align="center">
+  <img src="docs/screenshot-game.png" alt="Dinoz — the LLM agent clearing a cactus at full speed" width="720" />
+</p>
+
+The inspector makes the whole decision loop observable — the input **series** of
+upcoming obstacles (each with its exact arrival tick), the model's structured
+**plan** (a jump scheduled per obstacle), and every fired jump on a timeline:
+
+<p align="center">
+  <img src="docs/screenshot-inspector.png" alt="Dinoz model inspector — structured input series, timed plan JSON, and decision timeline" width="440" />
+</p>
+
+A screen recording of human play, the LLM spectator mode, and the inspector:
 
 <p align="center">
   <a href="https://youtu.be/ctT2hxYgH44" target="_blank" rel="noopener">
@@ -203,130 +218,136 @@ engine (the client interpolates for smooth rendering only).
   between obstacles.
 - **Score:** +1 when an obstacle fully passes the player (`x < 4`), once each.
 - **Game over:** an obstacle cell at `x = 4` while `y` matches.
+- **Difficulty ramp:** obstacles stay ground-only, but their **density** rises
+  with the score — the spawn-gap window shrinks toward a `minGapFloor` (proven to
+  keep the game clearable). Obstacle *speed* stays 1 cell/tick, so the integer
+  grid, collision, and an agent's per-tick reaction budget are all untouched. The
+  ramp is a pure function of the score (`spawnGapRange`), so it stays deterministic.
 
 Tick order (deterministic, tested): resolve jump → spawn → move → collide →
 score → cull off-screen → advance tick.
 
 ---
 
-## The LLM agent
+## The LLM agent — a slow planner over a fast executor
 
 The LLM is an **independent process** (`agents/llm`) that connects over the same
-WebSocket as the browser, with `role: "agent"`. It is latency-safe: a slow model
-never stalls the simulation — the server keeps applying the last action until a
-new one arrives (latency becomes a difficulty parameter). Because model calls
-take longer than a human-speed tick, the `llm` mode runs the session slower
-(`DINOZ_LLM_TICK_HZ`, default 5) so the model has time to react.
+WebSocket as the browser, with `role: "agent"`. A model call (~150 ms) is slower
+than a tick, so a *reactive* one-action-per-tick loop would always be racing the
+clock. Instead the model **plans ahead**:
 
-The agent attaches its full prompt/response as opaque `meta`; the server relays
-it to the spectating browser, which renders it in the **Model inspector** panel.
+- The game is deterministic and the whole obstacle field is visible, so an
+  obstacle at distance `d` arrives at exactly `tick_now + d`. The model returns a
+  **timed plan** — a *series* of `{atTick, action}` jumps, one per visible
+  obstacle — not a single action.
+- A local **executor** (`Schedule` + `decideExecutorAction`) fires that plan
+  tick-by-tick with no model in the hot path, so control latency is **zero**,
+  decoupled from inference. spawnX=22, playerX=4 ⇒ ~18 ticks of lookahead; the
+  agent re-plans only when a *new obstacle spawns* (~1 call per obstacle) and
+  schedules each jump ~16 ticks ahead, so timing is exact regardless of latency.
+- A `survive`-equivalent **safety-governor** (jump when a cactus is one cell away)
+  covers any late/absent plan; the HUD reports honest plan-coverage %.
 
-### Exact request payload (Groq chat completions)
+Because planning absorbs latency, **`llm` mode runs at the full human rate
+(10 Hz)** by default — the AI keeps up at human speed, it isn't given a slower
+game. The agent attaches a typed `LlmDecisionMeta` (plan, timing, tokens,
+confidence) which the server relays verbatim; the browser renders it as a live
+plan timeline + performance HUD.
 
-`agents/llm/src/GroqPolicy.ts` pre-computes `nearestDistance` and `groupAhead`
-so the model does simple rule-following rather than error-prone geometry:
+### Structured request (Groq chat completions, JSON mode)
+
+`agents/llm/src/GroqPolicy.ts` builds a structured input **series** and asks for a
+strict-JSON plan (`response_format: {type:'json_object'}`), so the model does
+timing decisions, not free-text:
 
 ```jsonc
 {
-  "model": "llama-3.3-70b-versatile",   // or set GROQ_MODEL, e.g. llama-3.1-8b-instant
+  "model": "llama-3.1-8b-instant",       // or set GROQ_MODEL
   "temperature": 0,
   "max_tokens": 512,
-  // reasoning_effort: "low" is added ONLY for reasoning models (gpt-oss*),
-  // which otherwise spend the whole token budget on hidden reasoning and return
-  // an empty `content`. Plain llama models reject the field, so it is omitted.
+  "response_format": { "type": "json_object" },
   "messages": [
-    {
-      "role": "system",
-      "content": "You are the controller for a Chrome-Dino-style runner. Decide ONE action per turn. The player stays at x=4. Cacti move toward it: their distance shrinks by 1 each turn. The input gives you `nearestDistance` = cells between the player and the closest cactus (so nearestDistance=1 means it hits NEXT turn). `groupAhead` is true if that cactus is 2 wide. RULES — follow exactly: - If nearestDistance is between 1 and 8 (inclusive): reply \"JumpLong\".   (\"JumpLong\" floats long enough to safely clear the cactus from this range,    even accounting for your own reaction delay.) - Otherwise (nearestDistance is null, or 9+): reply \"Idle\". Jump EARLY rather than late — a late jump loses instantly. Reply with EXACTLY one word and nothing else: Idle, JumpShort, or JumpLong."
-    },
-    {
-      "role": "user",
-      "content": "{\"playerY\":0,\"nearestDistance\":5,\"groupAhead\":false,\"obstacleXs\":[9],\"score\":3}"
-    }
+    { "role": "system", "content": "You are the PLANNER for a Chrome-Dino-style runner … output a PLAN: one jump per cactus you intend to clear, each bound to the tick it fires … Respond with STRICT JSON ONLY: {\"plan\":[{\"forObstacleId\":<int>,\"action\":\"JumpShort\"|\"JumpLong\",\"atTick\":<int>}],\"reason\":\"…\",\"confidence\":<0..1>,\"risk\":\"low\"|\"med\"|\"high\"}" },
+    { "role": "user", "content": "{\"currentTick\":318,\"player\":{\"y\":1,\"grounded\":false},\"jump\":{\"shortTicks\":6,\"longTicks\":9},\"obstacles\":[{\"id\":25,\"distance\":8,\"arrivesAtTick\":326,\"width\":2},{\"id\":26,\"distance\":9,\"arrivesAtTick\":327,\"width\":1}],\"score\":24,\"difficultyTier\":4}" }
   ]
 }
 ```
 
-### Exact response payload
+### Structured response (validated + clamped)
 
 ```jsonc
 {
-  "id": "chatcmpl-54c5a151-5dbd-4444-ae21-c297db22a5a6",
-  "object": "chat.completion",
-  "created": 1784631913,
-  "model": "llama-3.3-70b-versatile",
-  "choices": [
-    {
-      "index": 0,
-      "message": { "role": "assistant", "content": "JumpLong" },
-      "logprobs": null,
-      "finish_reason": "stop"
-    }
+  "plan": [
+    { "forObstacleId": 25, "action": "JumpLong", "atTick": 323 },
+    { "forObstacleId": 26, "action": "JumpLong", "atTick": 324 }
   ],
-  "usage": {
-    "queue_time": 0.170752034,
-    "prompt_tokens": 252,
-    "prompt_time": 0.034500332,
-    "completion_tokens": 3,
-    "completion_time": 0.015016329,
-    "total_tokens": 255,
-    "total_time": 0.049516661
-  },
-  "system_fingerprint": "fp_45180df409",
-  "x_groq": { "id": "req_01ky25kv19fxhr4x6m781w0zdg", "seed": 1045218526 }
+  "reason": "Clear all cacti with planned jumps.",
+  "confidence": 1,
+  "risk": "low"
 }
 ```
 
-The action is extracted with a strict `\b(Idle|JumpShort|JumpLong)\b` match
-(falling back to the `reasoning` field for reasoning models), defaulting to
-`Idle` if nothing valid is found — so a malformed reply is safe, never a crash.
-
-### Data flow: input → LLM → action
-
-```
-snapshot (server)
-  → buildUserPrompt: {"playerY":0,"nearestDistance":5,"groupAhead":false,"obstacleXs":[9],"score":3}
-    → Groq chat.completions (system + user above)
-      → "JumpLong"                     (raw model content)
-        → action {action:"JumpLong"}   + opaque meta {model, latencyMs, userPrompt, rawResponse, systemPrompt, tick}
-          → server applies action, relays meta as peerAction
-            → browser inspector renders prompt, raw reply, latency, action
-```
-
-Set `DINOZ_DEBUG=1` to log the full request and response payloads for every
-decision (authorization headers are never logged).
+`parsePlanResponse` validates every entry, drops jumps for unknown/passed
+obstacles, and **clamps each `atTick` into the feasible window** for its jump —
+so a hallucinated tick can never break timing. A malformed reply degrades to an
+empty plan (the safety-governor covers), with a single-word regex kept as a
+secondary fallback. Groq's `usage` tokens and the wall latency are captured into
+the trace. Set `DINOZ_DEBUG=1` to log full request/response payloads
+(authorization headers are never logged).
 
 ---
 
 ## Metrics
 
-Measured locally; reproduce with `npm test` and the agent run in `scripts/`.
+Measured locally; reproduce with `npm test`, `npm run bench`, and (for real
+model numbers) `BENCH_GROQ=1 npm run bench`.
 
-**LLM decision latency** — `llama-3.1-8b-instant`, 98 consecutive decisions:
+**The benchmark harness** (`agents/bench`) drives the real engine headlessly with
+the *same* executor the live agent uses, and reports survival + planner efficiency:
 
-| min | median | p90 | max | mean |
-|----:|-------:|----:|----:|-----:|
-| 116 ms | 139 ms | 199 ms | 337 ms | 153 ms |
+```
+npm run bench          # deterministic mock planner (CI-safe, no network)
+BENCH_GROQ=1 npm run bench   # the real model, real-time (needs GROQ_API_KEY)
+```
 
-At the human tick rate (10 Hz = 100 ms/tick) that is roughly one decision per
-tick; the `llm` session runs at 5 Hz by default to give the model comfortable
-headroom.
+It prints per-game rows and a summary — survival rate, mean/median/max score,
+**model calls per obstacle** (~1 for a plan-ahead agent), **plan coverage %**,
+mean **jump lead** (ticks scheduled ahead of arrival), and latency p50/p90 — and
+writes a JSON report under `agents/bench/reports/`.
+
+**Measured** (12 seeds × 4000 ticks; live row from `llama-3.1-8b-instant`):
+
+| policy | survival | mean score | calls/obstacle | plan coverage | jump lead | decision latency p50 | tokens/plan |
+|--------|:--------:|:----------:|:--------------:|:-------------:|:---------:|:--------------------:|:-----------:|
+| mock planner (deterministic) | 100% | 523 | 0.80 | 55% | 1.0 t | 200 ms (simulated) | — |
+| heuristic (reactive baseline) | 100% | 523 | — | — | — | — | — |
+| **live LLM** (real-time) | **cleared 1000+ obstacles, level 200+** | — | ~1 | ~60% | ~7 t | **~280 ms** | ~575 |
+
+The live LLM runs at the **full 10 Hz human tick** — same speed as a human, not a
+slowed game — and stays alive essentially indefinitely: planning ahead makes ~1
+model call per obstacle and the safety-governor covers the rest.
+
+**Plan-ahead beats the reactive loop (unit-tested):** the executor + a scripted
+plan survive the full-speed (10 Hz) *ramped* game across seeds **and** up to
+3 ticks of planner latency (`agents/bench/src/simulate.test.ts`). The
+safety-governor alone (no plan ever lands) also survives — it matches the
+reference `survive` policy, so it's a provably complete fallback.
 
 **Difficulty / playability**
 
-- Human session: **10 Hz**, obstacles move 10 cells/s; `shortJumpTicks = 6`,
-  `longJumpTicks = 9` — a jump gives a generous multi-tick timing window (no
-  frame-perfect input needed, for humans or agents).
-- Heuristic policy (reference agent) survives a full **2000-tick** run on
-  **10/10** seeds; a do-nothing player reliably dies — confirming obstacles are
-  lethal and the game is fair by construction.
+- Human session: **10 Hz**; `shortJumpTicks = 6`, `longJumpTicks = 9` — a jump
+  gives a generous multi-tick window (no frame-perfect input for humans or agents).
+- The heuristic reference agent survives long ramped runs across seeds; a
+  do-nothing player reliably dies — obstacles are lethal, the game is fair by
+  construction. Live, `llama-3.1-8b-instant` clears **hundreds of obstacles**
+  (scores in the 100s–1000s) at full speed with ~1 call/obstacle.
 
 **Determinism:** identical seed + identical action sequence produce byte-identical
-snapshot sequences (unit-tested).
+snapshot sequences (unit-tested), including under the difficulty ramp.
 
-**Tests:** 36 across the workspaces (protocol, engine determinism/jumps/
-collision/scoring, session edge-triggering + relay, seating rule, agent survival,
-LLM parsing).
+**Tests:** 60 across the workspaces (protocol contracts, engine determinism/jumps/
+collision/scoring/**ramp**, session edge-triggering + relay, seating, agent
+survival, **LLM plan parsing/clamping**, **executor timing + full-speed survival**).
 
 ---
 
@@ -340,11 +361,12 @@ server/
   src/ws/            transport: validation, seating rule, connection → seat
   src/index.ts       composition root; reads DINOZ_MODE
 client/
-  src/{net,render,input,state,ui}   dumb client: transport + presentation only
+  src/{net,render,input,state,ui}   dumb client: sprite renderer, HUD, plan timeline
 agents/
   sdk/               Policy · AgentPlayer (replay-until-new) · AgentClient
   heuristic/         reference obstacle-avoider (proves playability headlessly)
-  llm/               LlmAgent + GroqPolicy (prompt/response trace as opaque meta)
+  llm/               LlmAgent (planner+executor) · GroqPolicy (structured plan) · Schedule
+  bench/             headless benchmark harness over the real engine (stats + report)
   rl/                stub for a future training harness (no engine changes needed)
 ```
 
@@ -353,9 +375,16 @@ agents/
 `.env` (auto-loaded by `scripts/start.sh`):
 
 ```bash
-GROQ_API_KEY=…                       # required only for DINOZ_MODE=llm
+GROQ_API_KEY=…                       # required for DINOZ_MODE=llm and BENCH_GROQ=1
 GROQ_MODEL=llama-3.1-8b-instant      # any Groq chat model
 ```
 
-Runtime knobs: `DINOZ_MODE=human|llm`, `DINOZ_LLM_TICK_HZ` (default 5),
-`PORT` (default 3100), `DINOZ_DEBUG=1` (verbose request/response logs).
+Runtime knobs: `DINOZ_MODE=human|llm`, `DINOZ_LLM_TICK_HZ` (defaults to the human
+rate — planning absorbs latency, so LLM mode is full-speed), `PORT` (default
+3100), `DINOZ_DEBUG=1` (verbose request/response logs). Bench knobs:
+`BENCH_POLICY=mock|heuristic|groq`, `BENCH_GAMES`, `BENCH_MAXTICKS`, `BENCH_GROQ=1`.
+
+The classic Chrome t-rex sprite sheet under `client/public/assets/trex/` is
+BSD-licensed (from [wayou/t-rex-runner](https://github.com/wayou/t-rex-runner));
+see that folder's `LICENSE.md`. The engine and agents don't depend on it — the
+renderer falls back to procedural drawing if the sheet is absent.

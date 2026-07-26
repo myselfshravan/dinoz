@@ -5,3 +5,4 @@ dist/
 .vite/
 .env
 blog/
+agents/bench/reports/

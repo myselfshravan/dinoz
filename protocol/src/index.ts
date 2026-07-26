@@ -10,3 +10,5 @@
 export * from './actions.ts';
 export * from './snapshot.ts';
 export * from './envelope.ts';
+export * from './plan.ts';
+export * from './difficulty.ts';
