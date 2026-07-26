@@ -23,34 +23,34 @@ TypeScript monorepo (npm workspaces): `protocol/`, `server/`, `client/`,
 
 ## Demo
 
-An LLM (`llama-3.1-8b-instant`) playing Dinoz at full human speed — the classic
-Chrome-dino sprites, a live performance HUD, and the model's **timed plan** and
-structured input/output streaming into the inspector:
+**Watch an LLM out-run the dino at full speed** — it plans ahead, plays at the
+same tick rate a human does, and streams its reasoning live *(click to watch)*:
 
 <p align="center">
-  <img src="docs/screenshot-game.png" alt="Dinoz — the LLM agent clearing a cactus at full speed" width="720" />
-</p>
-
-The inspector makes the whole decision loop observable — the input **series** of
-upcoming obstacles (each with its exact arrival tick), the model's structured
-**plan** (a jump scheduled per obstacle), and every fired jump on a timeline:
-
-<p align="center">
-  <img src="docs/screenshot-inspector.png" alt="Dinoz model inspector — structured input series, timed plan JSON, and decision timeline" width="440" />
-</p>
-
-A screen recording of human play, the LLM spectator mode, and the inspector:
-
-<p align="center">
-  <a href="https://youtu.be/ctT2hxYgH44" target="_blank" rel="noopener">
-    <img src="https://img.youtube.com/vi/ctT2hxYgH44/maxresdefault.jpg"
-         alt="Dinoz demo — click to watch on YouTube"
-         width="560" />
+  <a href="https://youtu.be/77NGUSj_GAE" target="_blank" rel="noopener">
+    <img src="https://img.youtube.com/vi/77NGUSj_GAE/maxresdefault.jpg"
+         alt="Dinoz v2 — an LLM out-runs the dino at full speed (click to watch)" width="600" />
   </a>
 </p>
 
-> Click the thumbnail above to watch the demo on YouTube:
-> https://youtu.be/ctT2hxYgH44
+<p align="center"><sub>
+▶ <b>v2</b> (above) — <a href="https://youtu.be/77NGUSj_GAE">the LLM plans ahead &amp; out-runs the dino</a>
+&nbsp;·&nbsp; <b>v1</b> — <a href="https://youtu.be/ctT2hxYgH44">the first build, an LLM plays</a>
+</sub></p>
+
+Inside the browser: the classic Chrome-dino sprites and a live performance HUD…
+
+<p align="center">
+  <img src="docs/screenshot-game.png" alt="Dinoz gameplay with live performance HUD" width="700" />
+</p>
+
+…and a **fully observable** decision loop — the input **series** of upcoming
+obstacles (each with its exact arrival tick), the model's structured **plan** (a
+jump scheduled per obstacle), and every fired jump on a timeline:
+
+<p align="center">
+  <img src="docs/screenshot-inspector.png" alt="Dinoz model inspector — structured input series, timed plan JSON, and decision timeline" width="430" />
+</p>
 
 ---
 
